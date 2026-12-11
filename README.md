@@ -2,7 +2,7 @@
 
 لعبة مغامرة لمراجعة مادة لُغَتي للصف الثالث الابتدائي، الفصل الدراسي الأول. يتحرّك الطالب بشخصية فَوّاز عبر ساحة البوّابات وستّ مناطق مرسومة، ويفتح صناديقها بحلّ أسئلة المراجعة.
 
-[افتح اللعبة على GitHub Pages](https://mrmahmd.github.io/lughati-garden-adventure/)
+[افتح اللعبة على GitHub Pages](https://mrsmervet.github.io/lughati-garden-adventure/)
 
 ## التحكّم
 
