@@ -302,7 +302,7 @@
       ${mapIcon(station)}<div><h1>${station.title}</h1><p>${station.tag}</p></div>
       <div class="stage-stat"><strong>${ar.format(count)} من ${ar.format(list.length)}</strong>${progressBar(count, list.length, "مهام المحطّة")}</div>
     </div>
-    <div class="play-layout">
+    <div class="play-layout theme-${station.theme}">
       <section class="question-pane" aria-labelledby="question-title">
         <div class="question-meta"><span class="kind-tag">${kinds[question.kind]}</span><span class="question-count">المهمّة ${ar.format(index + 1)} من ${ar.format(list.length)}</span></div>
         <h2 class="question-title" id="question-title" tabindex="-1">${esc(question.prompt)}</h2>

@@ -1,6 +1,6 @@
 @font-face {
-  font-family: "Lughati Arabic";
-  src: url("assets/arabic.woff2") format("woff2");
+  font-family: "Alexandria";
+  src: url("assets/alexandria.woff2") format("woff2");
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;
@@ -18,7 +18,7 @@
   --gold: #ffd577;
   --radius: 24px;
   --shadow: 0 7px 0 #283f2010;
-  font-family: "Lughati Arabic", "Dubai", "Tahoma", sans-serif;
+  font-family: "Alexandria", "Dubai", "Tahoma", sans-serif;
   font-synthesis: none;
   font-weight: 500;
 }
@@ -64,8 +64,8 @@ p { line-height: 1.85; }
   background: #dbead8; border: 1px solid #c9dec7; border-radius: 15px; font-size: 26px;
 }
 .brand strong, .brand small { display: block; }
-.brand strong { font-size: 17px; font-weight: 850; }
-.brand small { margin-block-start: 1px; font-size: 11px; color: var(--muted); }
+.brand strong { font-size: 17px; font-weight: 850; line-height: 1.65; }
+.brand small { margin-block-start: 2px; font-size: 11px; line-height: 1.55; color: var(--muted); }
 .topnav, .top-actions { display: flex; gap: 8px; align-items: center; }
 .topnav a {
   display: inline-flex; align-items: center; gap: 7px; min-height: 43px; padding: 5px 17px;
@@ -105,10 +105,10 @@ main { padding-block: 28px 30px; min-height: calc(100vh - 150px); }
 }
 .eyebrow {
   font-size: 13px; font-weight: 780; color: #d5e7c4; display: flex; gap: 8px;
-  align-items: center; margin-bottom: 15px;
+  align-items: center; margin-bottom: 26px; line-height: 1.6;
 }
 .eyebrow span { color: var(--gold); }
-.hero h1 { font-size: clamp(45px, 5.6vw, 83px); font-weight: 870; line-height: 1.2; letter-spacing: -.045em; }
+.hero h1 { font-size: clamp(45px, 5.6vw, 80px); font-weight: 870; line-height: 1.25; }
 .hero h1 em { font-style: normal; color: var(--gold); }
 .hero p { margin-block: 18px 24px; font-size: clamp(16px, 1.65vw, 21px); color: #eef2d9; max-width: 23em; }
 .hero-action { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
@@ -155,7 +155,7 @@ main { padding-block: 28px 30px; min-height: calc(100vh - 150px); }
 }
 .current .station-icon { background: #fff8df; }
 .station-num { color: var(--accent); font-size: 12px; font-weight: 800; }
-.station-card h3 { font-weight: 850; font-size: clamp(16px, 1.62vw, 20px); overflow-wrap: anywhere; }
+.station-card h3 { color: var(--accent); font-weight: 850; font-size: clamp(16px, 1.62vw, 20px); overflow-wrap: anywhere; }
 .station-card p { color: var(--muted); margin-block: 4px 8px; font-size: 12.5px; line-height: 1.65; }
 .card-foot { margin-block-start: auto; font-size: 12px; color: var(--accent); font-weight: 800; display: flex; justify-content: space-between; gap: 4px; align-items: center; }
 .locked .card-foot { color: var(--muted); }
@@ -192,7 +192,7 @@ main { padding-block: 28px 30px; min-height: calc(100vh - 150px); }
   margin-block-end: 18px;
 }
 .stage-top .station-icon { background: var(--white); width: 52px; height: 52px; font-size: 27px; }
-.stage-top h1 { font-size: clamp(23px, 3vw, 34px); font-weight: 850; }
+.stage-top h1 { color: var(--accent); font-size: clamp(23px, 3vw, 34px); font-weight: 850; }
 .stage-top p { color: var(--accent); font-size: 13px; margin-block-start: 3px; }
 .stage-top .stage-stat { margin-inline-start: auto; min-width: 103px; max-width: 170px; width: 24%; text-align: end; }
 .stage-stat strong { display: block; font-size: 14px; color: var(--accent); margin-block-end: 6px; }
@@ -216,7 +216,7 @@ main { padding-block: 28px 30px; min-height: calc(100vh - 150px); }
 .step.done { background: #dcebd8; color: #22523b; border-color: #c2dcc1; }
 .step.current { border: 2px solid #407654; color: #18452f; font-weight: 900; }
 .question-meta { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 8px; margin-block-end: 13px; }
-.kind-tag { font-size: 12px; font-weight: 780; color: #2c5e46; background: #edf3e7; border-radius: 100px; padding: 5px 12px; }
+.kind-tag { font-size: 12px; font-weight: 780; color: var(--accent); background: var(--tint); border-radius: 100px; padding: 5px 12px; }
 .question-count { font-size: 13px; color: var(--muted); font-weight: 760; }
 .question-title { font-size: clamp(21px, 2.85vw, 31px); font-weight: 850; line-height: 1.6; text-wrap: pretty; }
 .question-context {
@@ -225,7 +225,7 @@ main { padding-block: 28px 30px; min-height: calc(100vh - 150px); }
   background: #f0f3e6;
 }
 .question-content { margin-block-start: 19px; }
-.question-instruction { color: var(--muted); font-size: 14px; margin-block-end: 11px; }
+.question-instruction { display: block; color: var(--muted); font-size: 14px; line-height: 1.65; margin-block-end: 11px; }
 .question-picture { width: min(100%, 405px); max-height: 275px; object-fit: contain; border: 1px solid #e8e4d7; border-radius: 13px; margin-block: 11px; }
 .question-footer { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 24px; }
 .question-footer .check-button { min-width: 145px; }
@@ -379,7 +379,7 @@ textarea.answer-input { display: block; resize: vertical; min-height: 112px; }
   .hero-copy { padding: 3px 17px 19px; }
   .hero h1 { font-size: clamp(38px, 11vw, 52px); }
   .hero h1 br { display: none; }
-  .eyebrow { font-size: 11px; margin-bottom: 5px; }
+  .eyebrow { font-size: 11px; margin-bottom: 12px; }
   .hero p { font-size: 15px; margin-block: 8px 12px; }
   .hero-action .button { min-height: 42px; padding-block: 4px; }
   .section-heading h2 { font-size: 22px; }
