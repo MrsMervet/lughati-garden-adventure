@@ -23,6 +23,9 @@
   };
 
   let state = readState();
+  let streak = 0;
+  let drag = null;
+  let suppressChipClick = false;
   let screen = { name: "map" };
   let current = null;
   let effects = null;
@@ -33,9 +36,9 @@
   function readState() {
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey) || "{}");
-      return { records: saved.records || {}, cursors: saved.cursors || {}, effects: saved.effects !== false };
+      return { records: saved.records || {}, cursors: saved.cursors || {}, seeds: saved.seeds || {}, boosts: saved.boosts || 0, effects: saved.effects !== false };
     } catch {
-      return { records: {}, cursors: {}, effects: true };
+      return { records: {}, cursors: {}, seeds: {}, boosts: 0, effects: true };
     }
   }
 
@@ -112,24 +115,10 @@
     soundButton.textContent = state.effects ? "♪" : "♪̸";
     soundButton.title = state.effects ? "إيقاف المؤثرات" : "تشغيل المؤثرات";
     for (const link of document.querySelectorAll("[data-nav]")) {
-      if (link.dataset.nav === (screen.name === "garden" ? "garden" : "map")) link.setAttribute("aria-current", "page");
+      const active = link.dataset.nav === (screen.name === "garden" ? "garden" : "map");
+      if (active) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     }
-  }
-
-  function stageCard(station, index, activeId) {
-    const open = isOpen(station.id);
-    const finished = stageComplete(station.id);
-    const active = station.id === activeId && !finished;
-    const status = finished ? "أَكْمَلْتَهَا" : active ? "محطّتك الحالية" : "مُغْلَقَةٌ";
-    const cls = `station-card theme-${station.theme} ${active ? "current" : open ? "complete" : "locked"}`;
-    const tag = open ? "a" : "div";
-    const link = open ? ` href="#play/${station.id}"` : "";
-    return `<li><${tag} class="${cls}"${link}>
-      <div class="station-head">${mapIcon(station)}<span class="station-num">المحطّة ${ar.format(index + 1)}</span></div>
-      <h3>${station.title}</h3><p>${station.tag}</p>
-      <div class="card-foot"><span>${status}</span><span aria-hidden="true">${finished ? "✓" : active ? "←" : "🔒"}</span></div>
-    </${tag}></li>`;
   }
 
   function gardenCard(standalone = false) {
@@ -154,29 +143,146 @@
     </section>`;
   }
 
-  function renderMap() {
-    const next = activeStation();
-    const journeyDone = completedStations();
-    const label = journeyDone === stations.length ? "شاهِدْ حديقتك" : stars() || Object.keys(state.records).length ? "أَكْمِلِ الرِّحْلَةَ" : "ابْدَأِ الْمُغَامَرَةَ";
-    const href = journeyDone === stations.length ? "#garden" : `#play/${next.id}`;
-    main.innerHTML = `<section class="hero" aria-labelledby="hero-title">
-      <div class="hero-copy">
-        <div class="eyebrow"><span aria-hidden="true">✦</span> مُرَاجَعَةُ لُغَتِي · الفَصْلُ الدِّرَاسِيُّ الأَوَّلُ</div>
-        <h1 id="hero-title">سِرُّ <br><em>الحَدِيقَةِ</em></h1>
-        <p>رَافِقْ فَوَّازًا، وَحُلَّ مُهِمَّاتِ لُغَتِي حَتَّى تُزْهِرَ حَدِيقَتُكَ.</p>
-        <div class="hero-action"><a class="button gold" href="${href}">${label}<span class="arrow" aria-hidden="true">←</span></a></div>
+  function packsFor(stageId) {
+    const rounds = stageQuestions.get(stageId);
+    const count = rounds.length > 16 ? 4 : rounds.length < 7 ? 2 : 3;
+    return Array.from({ length: count }, (_, index) => {
+      const start = Math.floor(rounds.length * index / count);
+      const stop = Math.floor(rounds.length * (index + 1) / count);
+      const indexes = Array.from({ length: stop - start }, (_, offset) => start + offset);
+      const done = indexes.every(i => state.records[recordKey(stageId, rounds[i].id)]);
+      return { id: String(index), index, indexes, done, label: "الصندوق " + ar.format(index + 1) };
+    }).map((pack, index, packs) => ({ ...pack, open: index === 0 || packs[index - 1].done }));
+  }
+
+  function gameGates(stageId) {
+    if (stageId !== "hub") return packsFor(stageId);
+    return stations.map(station => ({
+      id: station.id, label: station.title, open: isOpen(station.id), done: stageComplete(station.id)
+    }));
+  }
+
+  function lightCharge() {
+    return Math.min(3, Math.max(0, Object.keys(state.seeds).length - state.boosts * 3));
+  }
+
+  function updateCharge() {
+    const button = main.querySelector(".game-boost");
+    if (!button) return;
+    const charge = lightCharge();
+    button.disabled = charge < 3;
+    button.querySelector("small").textContent = ar.format(charge) + " من ٣";
+  }
+
+  function gameShell(stageId, paused = false) {
+    const hub = stageId === "hub";
+    const area = hub ? null : stageById.get(stageId);
+    const gates = gameGates(stageId);
+    const goal = gates.find(gate => gate.open && !gate.done);
+    const progress = hub ? completedStations() : gates.filter(gate => gate.done).length;
+    return `<section class="game-view game-${stageId} ${paused ? "game-in-puzzle" : ""}" aria-label="${hub ? "عالم مغامرة لغتي" : area.title}">
+      <div class="game-hud">
+        <div class="hud-identity">
+          ${hub ? '<span class="hud-emblem" aria-hidden="true">✦</span>' : '<a class="game-back" href="#map" aria-label="العودة إلى عالم المغامرة">→</a>'}
+          <div><div class="hud-kicker">${hub ? "مُغَامَرَةُ لُغَتِي" : "سِرُّ الحَدِيقَةِ"}</div>
+          <h1>${hub ? 'سِرُّ <em>الحَدِيقَةِ</em>' : area.title}</h1></div>
+        </div>
+        <div class="hud-inventory">
+          <span class="hud-token" title="بذور الضوء"><span aria-hidden="true">◆</span> <strong id="seed-meter">${ar.format(Object.keys(state.seeds).length)}</strong><small>بذرة</small></span>
+          <span class="hud-token hud-doors"><span aria-hidden="true">◈</span> ${ar.format(progress)} من ${ar.format(gates.length)}</span>
+          <button class="hud-icon" type="button" data-action="fullscreen" aria-label="شاشة كاملة" title="شاشة كاملة">⛶</button>
+        </div>
       </div>
-      <div class="hero-picture"><img src="assets/garden-hero.webp" width="1400" height="933" alt="طفلان يرعيان شتلة مضيئة في حديقة المدرسة"></div>
-    </section>
-    <div class="map-layout">
-      <section aria-labelledby="map-heading">
-        <div class="section-heading"><div><h2 id="map-heading">خَرِيطَةُ الرِّحْلَةِ</h2><p>أَكْمِلْ كُلَّ مَحَطَّةٍ لِتَفْتَحَ الَّتِي تَلِيهَا.</p></div>
-        <span class="section-count">${ar.format(stations.length)} مَحَطَّاتٍ</span></div>
-        <ol class="station-grid">${stations.map((station, index) => stageCard(station, index, next.id)).join("")}</ol>
-      </section>
-      ${gardenCard()}
-    </div>`;
-    drawGarden();
+      <div class="game-frame">
+        <canvas class="game-world" aria-label="حرّك فواز بالأسهم أو اضغط على الأرض واستخدم Enter لفتح البوابة." tabindex="0"></canvas>
+        <div class="game-status"><span class="game-status-light" aria-hidden="true"></span><span data-game-notice role="status">${goal ? (hub ? "اعبر إلى " : "افتح ") + goal.label : "جميع البوابات مفتوحة!"}</span></div>
+        ${paused ? "" : `<div class="game-dpad" role="group" aria-label="أزرار الحركة">
+          <button type="button" class="dpad-up" data-direction="ArrowUp" aria-label="أعلى">↑</button>
+          <button type="button" class="dpad-left" data-direction="ArrowLeft" aria-label="يسار">←</button>
+          <button type="button" class="dpad-right" data-direction="ArrowRight" aria-label="يمين">→</button>
+          <button type="button" class="dpad-down" data-direction="ArrowDown" aria-label="أسفل">↓</button>
+        </div>
+        <div class="game-controls">
+          <button class="game-boost" type="button" data-action="boost" ${lightCharge() < 3 ? "disabled" : ""}><b aria-hidden="true">⚡</b><span>دَفْعَةُ ضَوْءٍ<small>${ar.format(lightCharge())} من ٣</small></span></button>
+          <button class="game-target" type="button" data-action="guide" data-goal="${goal?.id || ""}" ${goal ? "" : "hidden"}><b aria-hidden="true">◎</b><span>دَلِيلُ الطَّرِيقِ</span></button>
+          <button class="game-use" type="button" data-action="use" aria-label="تفاعل"><b aria-hidden="true">✦</b><span>افْتَحْ</span></button>
+        </div>`}
+      </div>
+      <div class="game-toolbelt">
+        <span class="game-desktop-help"><kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd> <kbd>←</kbd> للحركة · <kbd>Enter</kbd> للفتح · <kbd>Shift</kbd> لدفعة الضوء</span>
+        <span class="game-touch-help">المس الأرض للتحرّك</span>
+        ${hub ? `<div class="gate-select"><label for="travel-stop">بَوَّابَاتُ الْعَالَمِ</label><select id="travel-stop" aria-label="اختر بوابة مفتوحة">${gates.map(gate => `<option value="${gate.id}" ${gate.open ? "" : "disabled"} ${gate.id === goal?.id ? "selected" : ""}>${gate.done ? "✓ " : gate.open ? "" : "🔒 "}${gate.label}</option>`).join("")}</select><button class="hud-icon" data-action="travel" type="button" aria-label="اذهب إلى البوابة المختارة">←</button></div>` : '<a href="#map" class="game-return">← سَاحَةُ الْبَوَّابَاتِ</a>'}
+      </div>
+    </section>`;
+  }
+
+  function mountWorld(stageId, paused = false) {
+    const world = main.querySelector(".game-world");
+    LughatiAdventure.start({
+      canvas: world,
+      id: stageId,
+      themeIndex: Math.max(0, stations.findIndex(station => station.id === stageId)),
+      nodes: gameGates(stageId),
+      paused,
+      taken: id => state.seeds[id],
+      onSeed(id) {
+        state.seeds[id] = true;
+        save();
+        const meter = main.querySelector("#seed-meter");
+        if (!meter) return;
+        meter.textContent = ar.format(Object.keys(state.seeds).length);
+        meter.closest(".hud-token").animate([{ transform: "scale(1)" }, { transform: "scale(1.16)" }, { transform: "scale(1)" }], reduceMotion.matches ? 0 : 380);
+        updateCharge();
+        playSound(true, "seed");
+      },
+      onBoost() {
+        if (lightCharge() < 3) return false;
+        state.boosts++;
+        save();
+        updateCharge();
+        playSound(true, "portal");
+        return true;
+      },
+      onNear(node) {
+        const use = main.querySelector(".game-use");
+        if (!use) return;
+        use.classList.toggle("game-ready", !!node?.open);
+        use.querySelector("span").textContent = node?.open ? (stageId === "hub" ? "ادْخُلْ" : "افْتَحِ الصُّنْدُوقَ") : "افْتَحْ";
+      },
+      onArrive(node) {
+        main.querySelector("[data-game-notice]").textContent = "✦ " + node.label;
+        playSound(true, "portal");
+      },
+      onActivate(node) {
+        location.hash = stageId === "hub" ? "field/" + node.id : "play/" + stageId + "/" + node.id;
+      }
+    });
+  }
+
+  function renderMap() {
+    main.dataset.view = "world";
+    main.innerHTML = gameShell("hub");
+    mountWorld("hub");
+  }
+
+  function renderField(stageId) {
+    main.dataset.view = "world";
+    main.innerHTML = gameShell(stageId);
+    mountWorld(stageId);
+  }
+
+  function renderLoot(stageId, pack) {
+    main.dataset.view = "reward";
+    const station = stageById.get(stageId);
+    const next = packsFor(stageId).find(box => box.open && !box.done);
+    main.innerHTML = `<section class="quest-victory theme-${station.theme}">
+      <div class="victory-keepsake" aria-hidden="true">✦</div>
+      <div class="victory-symbol" aria-hidden="true">🗝️</div>
+      <h1>فَتَحْتَ ${pack.label}!</h1>
+      <p>${next ? "ظهر " + next.label + " في الساحة." : "أُنجِزَتْ مهمّات المحطّة."}</p>
+      <a class="button gold" href="#field/${stageId}">أَكْمِلِ اللَّعِبَ <span aria-hidden="true">←</span></a>
+    </section>`;
+    celebrate(35);
   }
 
   function renderGarden() {
@@ -265,20 +371,19 @@
     }
   }
 
-  function initialIndex(stageId) {
+  function initialIndex(stageId, pack) {
     const rounds = stageQuestions.get(stageId);
     const saved = Number(state.cursors[stageId]);
-    if (Number.isInteger(saved) && saved >= 0 && saved < rounds.length && !state.records[recordKey(stageId, rounds[saved].id)]) return saved;
-    const next = rounds.findIndex(question => !state.records[recordKey(stageId, question.id)]);
-    return next < 0 ? 0 : next;
+    if (Number.isInteger(saved) && pack.indexes.includes(saved) && !state.records[recordKey(stageId, rounds[saved].id)]) return saved;
+    return pack.indexes.find(index => !state.records[recordKey(stageId, rounds[index].id)]) ?? pack.indexes[0];
   }
 
-  function startQuestion(stageId, index, practice = false) {
+  function startQuestion(stageId, index, practice, pack) {
     const list = stageQuestions.get(stageId);
     const question = list[index];
     const record = state.records[recordKey(stageId, question.id)];
     current = {
-      stageId, index, question, record, practice, submitted: false, selected: null,
+      stageId, index, question, record, practice, pack, submitted: false, selected: null,
       ordered: [], deleted: new Set(), placements: Array(question.items?.length || 0).fill(null),
       item: null, activeGap: 0, fields: [], notes: "", strokes: [], handMode: "draw"
     };
@@ -289,47 +394,51 @@
   }
 
   function renderStage() {
-    const { stageId, index, question } = current;
+    const { stageId, index, question, pack } = current;
     const station = stageById.get(stageId);
     const list = stageQuestions.get(stageId);
-    const count = stageProgress(stageId);
+    const round = pack.indexes.indexOf(index);
     const previouslyDone = current.record && !current.practice && !current.submitted;
-    main.innerHTML = `<div class="stage-header">
-      <a class="breadcrumb" href="#map"><span aria-hidden="true">→</span> عَوْدَةٌ إِلَى الْخَرِيطَةِ</a>
-      ${question.story ? '<button class="button quiet" type="button" data-action="story">📖 اقْرَأِ النَّصَّ</button>' : ""}
-    </div>
-    <div class="stage-top theme-${station.theme}">
-      ${mapIcon(station)}<div><h1>${station.title}</h1><p>${station.tag}</p></div>
-      <div class="stage-stat"><strong>${ar.format(count)} من ${ar.format(list.length)}</strong>${progressBar(count, list.length, "مهام المحطّة")}</div>
-    </div>
-    <div class="play-layout theme-${station.theme}">
-      <section class="question-pane" aria-labelledby="question-title">
-        <div class="question-meta"><span class="kind-tag">${kinds[question.kind]}</span><span class="question-count">المهمّة ${ar.format(index + 1)} من ${ar.format(list.length)}</span></div>
-        <h2 class="question-title" id="question-title" tabindex="-1">${esc(question.prompt)}</h2>
-        ${question.context ? `<p class="question-context">${esc(question.context)}</p>` : ""}
-        ${question.image ? `<img class="question-picture" src="${esc(question.image)}" alt="${question.id.endsWith("play") ? "طفلتان تلعبان قرب خيمة في الحديقة" : "أطفال يتعاونون في غرس شتلة"}">` : ""}
-        <div class="question-content" id="answer-area">${previouslyDone ? "" : answerMarkup()}</div>
-        <div class="feedback${previouslyDone ? " info" : ""}" id="feedback" role="status" aria-live="polite">${previouslyDone ? "سبق أن أتممت هذه المهمّة." : ""}</div>
-        <div class="question-footer">
-          ${previouslyDone ? '<button class="button check-button" type="button" data-action="next">التَّالِي <span class="arrow" aria-hidden="true">←</span></button><button type="button" class="button ghost" data-action="practice">أُحَاوِلُ مِنْ جَدِيدٍ</button>' : `<button class="button check-button" type="button" data-action="check">${question.kind === "open" || question.kind === "handwriting" ? "أَحْفَظُ إِجَابَتِي" : "تَحَقَّقْ"} <span aria-hidden="true">✓</span></button>`}
-          ${index > 0 ? '<button class="text-button" type="button" data-action="prev">السَّابِقُ</button>' : ""}
-          ${previouslyDone ? "" : '<button class="text-button defer-button" type="button" data-action="defer">أَحُلُّهَا لاحِقًا</button>'}
+    if (!main.querySelector(".challenge-overlay")) {
+      main.dataset.view = "challenge";
+      main.innerHTML = gameShell(stageId, true) + '<div class="challenge-overlay"></div>';
+      mountWorld(stageId, true);
+    }
+    main.querySelector(".challenge-overlay").innerHTML = `<section class="challenge-window theme-${station.theme}" aria-labelledby="question-title">
+      <div class="challenge-top">
+        <div class="challenge-locator"><span aria-hidden="true">✦</span> ${station.title} <span aria-hidden="true">/</span> ${pack.label}</div>
+        <a class="challenge-close" href="#field/${stageId}" aria-label="العودة إلى الساحة">×</a>
+      </div>
+      <div class="challenge-content">
+        <div class="challenge-meta">
+          <span class="kind-tag">${kinds[question.kind]}</span>
+          <div class="challenge-tracker" id="step-list" aria-label="خطوات التحدي">${stepMarkup(list, pack)}</div>
+          <span class="question-count">${ar.format(round + 1)} من ${ar.format(pack.indexes.length)}</span>
         </div>
-      </section>
-      <aside class="quest-panel" aria-label="مهمّات المحطّة">
-        <h2>مَهَمَّاتُ الْمَحَطَّةِ</h2>
-        <p>اختر رقم المهمّة للعودة إليها.</p>
-        <div class="steps" id="step-list">${stepMarkup(list)}</div>
-      </aside>
-    </div>`;
+        <section class="question-pane kind-${question.kind}" aria-labelledby="question-title">
+          <h2 class="question-title" id="question-title" tabindex="-1">${esc(question.prompt)}</h2>
+          ${question.story ? '<button class="button quiet story-button" type="button" data-action="story">📖 اقْرَأِ النَّصَّ</button>' : ""}
+          ${question.context ? `<p class="question-context">${esc(question.context)}</p>` : ""}
+          ${question.image ? `<img class="question-picture" src="${esc(question.image)}" alt="${question.id.endsWith("play") ? "طفلتان تلعبان قرب خيمة في الحديقة" : "أطفال يتعاونون في غرس شتلة"}">` : ""}
+          <div class="question-content" id="answer-area">${previouslyDone ? "" : answerMarkup()}</div>
+          <div class="feedback${previouslyDone ? " info" : ""}" id="feedback" role="status" aria-live="polite">${previouslyDone ? "سبق أن أتممت هذه المهمّة." : ""}</div>
+          <div class="question-footer">
+            ${previouslyDone ? '<button class="button check-button" type="button" data-action="next">التَّالِي <span class="arrow" aria-hidden="true">←</span></button><button type="button" class="button ghost" data-action="practice">أُحَاوِلُ مِنْ جَدِيدٍ</button>' : `<button class="button check-button" type="button" data-action="check">${question.kind === "open" || question.kind === "handwriting" ? "أَحْفَظُ إِجَابَتِي" : "تَحَقَّقْ"} <span aria-hidden="true">✓</span></button>`}
+            ${round > 0 ? '<button class="text-button" type="button" data-action="prev">السَّابِقُ</button>' : ""}
+            ${previouslyDone ? "" : '<button class="text-button defer-button" type="button" data-action="defer">أَحُلُّهَا لاحِقًا</button>'}
+          </div>
+        </section>
+      </div>
+    </section>`;
     mountAnswer();
   }
 
-  function stepMarkup(list) {
-    return list.map((item, index) => {
+  function stepMarkup(list, pack) {
+    return pack.indexes.map((index, number) => {
+      const item = list[index];
       const done = state.records[recordKey(current.stageId, item.id)];
       const active = index === current.index;
-      return `<button type="button" class="step ${done ? "done" : ""} ${active ? "current" : ""}" data-step="${index}" aria-label="المهمّة ${ar.format(index + 1)}${done ? "، مكتملة" : ""}"${active ? ' aria-current="step"' : ""}>${done && !active ? "✓" : ar.format(index + 1)}</button>`;
+      return `<button type="button" class="step ${done ? "done" : ""} ${active ? "current" : ""}" data-step="${index}" aria-label="المهمّة ${ar.format(number + 1)}${done ? "، مكتملة" : ""}"${active ? ' aria-current="step"' : ""}>${done && !active ? "✓" : ar.format(number + 1)}</button>`;
     }).join("");
   }
 
@@ -366,14 +475,14 @@
   }
 
   function itemChip(itemIndex, action, extra = "") {
-    return `<button class="chip ${extra}" type="button" data-${action}="${itemIndex}">${esc(current.question.items[itemIndex])}</button>`;
+    return `<button class="chip ${action === "order" ? "draggable-chip " : ""}${extra}" type="button" data-${action}="${itemIndex}">${esc(current.question.items[itemIndex])}</button>`;
   }
 
   function orderMarkup() {
     const choices = current.question.items.map((_, index) => current.ordered.includes(index) ? "" : itemChip(index, "order")).join("");
     const placed = current.ordered.map(index => itemChip(index, "unorder")).join("");
-    return `<p class="question-instruction">المس الكلمات بالترتيب. لإرجاع كلمة، المسها في السطر.</p>
-      <div class="order-slots" aria-label="الجملة التي رتّبتها">${placed || "<span>رتِّبْ جُمْلَتَكَ هُنا</span>"}</div>
+    return `<p class="question-instruction">اسحب الكلمات إلى السطر بالترتيب، أو المسها. المس الكلمة في السطر لإرجاعها.</p>
+      <div class="order-slots" data-drop="order" aria-label="الجملة التي رتّبتها">${placed || "<span>رتِّبْ جُمْلَتَكَ هُنا</span>"}</div>
       <div class="chip-bank" aria-label="الكلمات المتاحة">${choices}</div>`;
   }
 
@@ -384,10 +493,10 @@
 
   function sortMarkup() {
     const { question, item, placements } = current;
-    const chips = question.items.map((word, index) => placements[index] === null ? `<button type="button" class="chip ${item === index ? "selected" : ""}" aria-pressed="${item === index}" data-sortitem="${index}">${esc(word)}</button>` : "").join("");
-    return `<p class="question-instruction">المس كلمة، ثم المس عنوان مجموعتها. المس الكلمة في مجموعتها لإرجاعها.</p>
+    const chips = question.items.map((word, index) => placements[index] === null ? `<button type="button" class="chip draggable-chip ${item === index ? "selected" : ""}" aria-pressed="${item === index}" data-sortitem="${index}">${esc(word)}</button>` : "").join("");
+    return `<p class="question-instruction">اسحب كل كلمة إلى مجموعتها، أو المس الكلمة ثم عنوان المجموعة.</p>
       <div class="chip-bank">${chips}</div>
-      <div class="sort-groups">${question.groups.map((label, groupIndex) => `<section class="sort-group ${item === null ? "" : "available"}">
+      <div class="sort-groups">${question.groups.map((label, groupIndex) => `<section class="sort-group ${item === null ? "" : "available"}" data-drop="${groupIndex}">
         <button type="button" class="place-button" data-sortgroup="${groupIndex}" aria-disabled="${item === null}">${esc(label)}</button>
         <div>${placements.map((value, index) => value === groupIndex ? itemChip(index, "unsort") : "").join("")}</div>
       </section>`).join("")}</div>`;
@@ -530,6 +639,11 @@
       return;
     }
     if (!result) {
+      streak = 0;
+      main.querySelector(".challenge-window")?.animate([
+        { transform: "translateX(0)" }, { transform: "translateX(6px)" },
+        { transform: "translateX(-6px)" }, { transform: "translateX(0)" }
+      ], reduceMotion.matches ? 0 : 220);
       const retries = (current.retries || 0) + 1;
       current.retries = retries;
       const reminder = retries > 1 && question.story ? " يمكنك الرجوع إلى النص." : "";
@@ -555,7 +669,10 @@
     if (result === "saved") {
       feedback("حَفِظْنَا إِجَابَتَكَ ✓", "ok");
     } else {
-      feedback(earned ? "أَحْسَنْتَ! إِجَابَةٌ صَحِيحَةٌ · +١ نجمة" : "أَحْسَنْتَ! إِجَابَةٌ صَحِيحَةٌ", "ok");
+      if (earned) streak++;
+      const bonus = earned && streak > 1 ? " · سلسلة ×" + ar.format(streak) : "";
+      feedback(earned ? "أَحْسَنْتَ! إِجَابَةٌ صَحِيحَةٌ · +١ نجمة" + bonus : "أَحْسَنْتَ! إِجَابَةٌ صَحِيحَةٌ", "ok");
+      main.querySelector(".challenge-window").classList.add("challenge-victory");
     }
     if (earned) celebrate(stageComplete(stageId) ? 45 : 16);
     playSound(true);
@@ -568,50 +685,52 @@
     check.focus({ preventScroll: true });
     main.querySelector(".defer-button")?.remove();
     const rounds = stageQuestions.get(stageId);
-    const count = stageProgress(stageId);
-    main.querySelector(".stage-stat").innerHTML = `<strong>${ar.format(count)} من ${ar.format(rounds.length)}</strong>${progressBar(count, rounds.length, "مهام المحطّة")}`;
-    main.querySelector("#step-list").innerHTML = stepMarkup(rounds);
+    const pack = current.pack;
+    const partDone = pack.indexes.every(i => state.records[recordKey(stageId, rounds[i].id)]);
+    if (partDone) check.firstChild.textContent = "افتح الصندوق ";
+    main.querySelector("#step-list").innerHTML = stepMarkup(rounds, pack);
   }
 
   function nextQuestion(deferred = false) {
-    const { index, stageId } = current;
+    const { index, stageId, pack } = current;
     const rounds = stageQuestions.get(stageId);
-    const count = stageProgress(stageId);
-    if (count === rounds.length) {
-      location.hash = "done/" + stageId;
+    const pending = pack.indexes.filter(candidate => !state.records[recordKey(stageId, rounds[candidate].id)]);
+    if (!pending.length) {
+      location.hash = stageComplete(stageId) ? "done/" + stageId : "loot/" + stageId + "/" + pack.id;
       return;
     }
-    const pending = rounds.map((question, candidate) => state.records[recordKey(stageId, question.id)] ? -1 : candidate).filter(candidate => candidate >= 0);
     const target = pending.find(candidate => candidate > index) ?? pending.find(candidate => candidate !== index);
     if (target === undefined && deferred) {
-      feedback("بَقِيَتْ هَذِهِ الْمُهِمَّةُ لِتُكْمِلَ الْمَحَطَّةَ.", "info");
+      feedback("بَقِيَتْ هَذِهِ الْمُهِمَّةُ لِتَفْتَحَ الصُّنْدُوقَ.", "info");
       return;
     }
     moveQuestion(target ?? index);
   }
 
   function moveQuestion(index, practice = false) {
-    if (!current) return;
-    if (!stageQuestions.get(current.stageId)[index]) return;
+    if (!current?.pack.indexes.includes(index)) return;
     stopDictation();
-    startQuestion(current.stageId, index, practice);
-    main.querySelector("#question-title")?.focus();
+    startQuestion(current.stageId, index, practice, current.pack);
+    window.scrollTo({ top: 0, behavior: "instant" });
+    main.querySelector("#question-title")?.focus({ preventScroll: true });
   }
 
   function renderSummary(stageId) {
+    main.dataset.view = "reward";
     const station = stageById.get(stageId);
     const index = stations.indexOf(station);
     const next = stations[index + 1];
     const rounds = stageQuestions.get(stageId);
     const stageStars = rounds.filter(question => state.records[recordKey(stageId, question.id)]?.type === "correct").length;
     main.innerHTML = `<div class="stage-header"><a class="breadcrumb" href="#map"><span aria-hidden="true">→</span> عَوْدَةٌ إِلَى الْخَرِيطَةِ</a></div>
-      <section class="summary-panel theme-${station.theme}">
+      <section class="summary-panel quest-victory theme-${station.theme}">
+        <div class="victory-keepsake" aria-hidden="true">✦</div>
         ${mapIcon(station)}
         <h1>${next ? "أَتْمَمْتَ الْمَحَطَّةَ!" : "أَزْهَرَتْ حَدِيقَتُكَ!"}</h1>
         <p>حَصَلْتَ عَلَى شَارَةِ «${station.badge}».</p>
         <ul class="summary-stats"><li><strong>${ar.format(rounds.length)}</strong> مهمّة مكتملة</li><li><strong>${ar.format(stageStars)}</strong> نجمة</li></ul>
         <div class="summary-actions">
-          <a class="button" href="${next ? "#play/" + next.id : "#garden"}">${next ? "الْمَحَطَّةُ التَّالِيَةُ" : "شَاهِدْ حَدِيقَتَكَ"} <span aria-hidden="true">←</span></a>
+          <a class="button gold" href="${next ? "#map" : "#garden"}">${next ? "اعْبُرْ لِلْمَحَطَّةِ التَّالِيَةِ" : "شَاهِدْ حَدِيقَتَكَ"} <span aria-hidden="true">←</span></a>
           <a class="button ghost" href="#map">الْخَرِيطَةُ</a>
         </div>
       </section>`;
@@ -619,17 +738,27 @@
   }
 
   function renderRoute(focus = false) {
+    if (drag) finishDrag({ pointerId: drag.pointer }, true);
+    LughatiAdventure.stop();
     stopDictation();
     if (dialog.open) dialog.close();
-    const [name, id] = location.hash.slice(1).split("/");
+    const [name, id, packId] = location.hash.slice(1).split("/");
     current = null;
+    main.replaceChildren();
+    main.dataset.view = "";
     if (name === "garden") {
       screen = { name: "garden" };
       renderGarden();
-    } else if ((name === "play" || name === "done") && stageById.has(id) && isOpen(id)) {
+    } else if (stageById.has(id) && isOpen(id) && ["field", "play", "done", "loot"].includes(name)) {
+      const pack = packsFor(id).find(item => item.id === packId);
       screen = { name, id };
       if (name === "done" && stageComplete(id)) renderSummary(id);
-      else startQuestion(id, initialIndex(id));
+      else if (name === "loot" && pack?.done) renderLoot(id, pack);
+      else if (name === "play" && pack?.open) startQuestion(id, initialIndex(id, pack), false, pack);
+      else {
+        screen = { name: "field", id };
+        renderField(id);
+      }
     } else {
       screen = { name: "map" };
       renderMap();
@@ -637,7 +766,7 @@
     actionsHeader();
     if (focus) {
       window.scrollTo({ top: 0, behavior: "instant" });
-      main.focus({ preventScroll: true });
+      (main.querySelector(".question-title, .game-world:not(.game-in-puzzle .game-world)") || main).focus({ preventScroll: true });
     }
   }
 
@@ -677,12 +806,12 @@
     }
   }
 
-  function playSound(success) {
+  function playSound(success, variant = "answer") {
     if (!state.effects || !window.AudioContext) return;
     try {
       audioContext ||= new AudioContext();
       if (audioContext.state === "suspended") void audioContext.resume().catch(() => {});
-      const melody = success ? [525, 662, 785] : [370, 320];
+      const melody = variant === "portal" ? [330, 440, 590, 870] : variant === "seed" ? [790, 1050] : variant === "place" ? [660] : success ? [525, 662, 785] : [370, 320];
       melody.forEach((frequency, index) => {
         const tone = audioContext.createOscillator();
         const volume = audioContext.createGain();
@@ -766,7 +895,7 @@
     if (!button || button.disabled) return;
     const { action } = button.dataset;
     if (action === "help") {
-      showModal('<h2>كَيْفَ أَلْعَبُ؟</h2><ol><li>افتح المحطّة المتاحة من الخريطة.</li><li>أجب، ثم اضغط «تَحَقَّقْ». يمكنك أن تحاول من جديد أو تؤجّل المهمّة.</li><li>عندما تُكمل كل المهمّات، تكسب شارةً وتنمو حديقتك.</li></ol>');
+      showModal('<h2>كَيْفَ أَلْعَبُ؟</h2><ol><li>المس الأرض أو استخدم الأسهم لتحريك فَوّاز.</li><li>اقترب من بوابة مضيئة واضغط «افتح» أو Enter. دليل الطريق يساعدك على الوصول إليها.</li><li>افتح الصناديق بحلّ أسئلة المراجعة، واجمع بذور الضوء أثناء الحركة.</li></ol>');
       return;
     }
     if (action === "reset-dialog") {
@@ -774,14 +903,37 @@
       return;
     }
     if (action === "reset-confirm") {
-      state = { records: {}, cursors: {}, effects: state.effects };
+      state = { records: {}, cursors: {}, seeds: {}, boosts: 0, effects: state.effects };
+      streak = 0;
+      LughatiAdventure.clearPositions();
       save();
       dialog.close();
-      location.hash = "map";
+      if (location.hash === "#map") renderRoute(true);
+      else location.hash = "map";
       return;
     }
     if (action === "close") {
       dialog.close();
+      return;
+    }
+    if (action === "guide") {
+      LughatiAdventure.go(button.dataset.goal);
+      return;
+    }
+    if (action === "travel") {
+      LughatiAdventure.go(main.querySelector("#travel-stop").value);
+      return;
+    }
+    if (action === "use") {
+      LughatiAdventure.use();
+      return;
+    }
+    if (action === "boost") {
+      LughatiAdventure.boost();
+      return;
+    }
+    if (action === "fullscreen") {
+      toggleFullscreen();
       return;
     }
     if (!current) return;
@@ -857,6 +1009,64 @@
     }
   });
 
+
+  function finishDrag(event, cancelled = false) {
+    if (!drag || drag.pointer !== event.pointerId) return;
+    const activeDrag = drag;
+    drag = null;
+    activeDrag.ghost?.remove();
+    activeDrag.drop?.classList.remove("drag-ready");
+    if (!activeDrag.ghost || cancelled) return;
+    suppressChipClick = true;
+    setTimeout(() => { suppressChipClick = false; }, 0);
+    if (!activeDrag.drop || !current || current.submitted) return;
+    if (activeDrag.drop.dataset.drop === "order") {
+      current.ordered.push(activeDrag.index);
+      refreshAnswer(`[data-unorder="${activeDrag.index}"]`);
+    } else {
+      current.placements[activeDrag.index] = Number(activeDrag.drop.dataset.drop);
+      current.item = null;
+      refreshAnswer(`[data-unsort="${activeDrag.index}"]`);
+    }
+    playSound(true, "place");
+  }
+
+  main.addEventListener("pointerdown", event => {
+    const tile = event.target.closest("[data-order], [data-sortitem]");
+    if (!tile || current?.submitted || drag || event.button !== 0) return;
+    drag = {
+      tile, pointer: event.pointerId,
+      index: Number(tile.dataset.order ?? tile.dataset.sortitem),
+      x: event.clientX, y: event.clientY, ghost: null, drop: null
+    };
+    tile.setPointerCapture(event.pointerId);
+  });
+
+  main.addEventListener("pointermove", event => {
+    if (!drag || drag.pointer !== event.pointerId) return;
+    if (!drag.ghost && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 9) return;
+    if (!drag.ghost) {
+      drag.ghost = document.createElement("span");
+      drag.ghost.className = "drag-ghost";
+      drag.ghost.setAttribute("aria-hidden", "true");
+      drag.ghost.textContent = drag.tile.textContent;
+      document.body.append(drag.ghost);
+    }
+    drag.ghost.style.left = event.clientX + "px";
+    drag.ghost.style.top = event.clientY + "px";
+    drag.drop?.classList.remove("drag-ready");
+    drag.drop = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-drop]") || null;
+    drag.drop?.classList.add("drag-ready");
+  });
+
+  main.addEventListener("pointerup", finishDrag);
+  main.addEventListener("pointercancel", event => finishDrag(event, true));
+  main.addEventListener("click", event => {
+    if (!suppressChipClick || !event.target.closest(".draggable-chip")) return;
+    event.stopPropagation();
+    event.preventDefault();
+  }, true);
+
   main.addEventListener("input", event => {
     if (!current) return;
     if (event.target.matches("[data-gap]")) current.fields[Number(event.target.dataset.gap)] = event.target.value;
@@ -876,6 +1086,18 @@
     commitAnswer();
   });
 
+  function toggleFullscreen() {
+    if (!main.querySelector(".game-view") || current) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    } else if (document.documentElement.requestFullscreen) {
+      void document.documentElement.requestFullscreen().catch(() => {});
+    }
+  }
+
+  window.addEventListener("keydown", event => {
+    if (event.key.toLowerCase() === "f" && !event.repeat && !dialog.open && !event.target.closest?.("input,textarea,select")) toggleFullscreen();
+  });
   window.addEventListener("hashchange", () => renderRoute(true));
   window.addEventListener("resize", () => {
     if (main.querySelector(".garden-art")) drawGarden();
@@ -883,11 +1105,15 @@
 
   window.render_game_to_text = () => JSON.stringify({
     screen: screen.name,
+    world: LughatiAdventure.snapshot(),
+    seeds: Object.keys(state.seeds).length,
+    charge: lightCharge(),
     station: screen.id || activeStation().id,
     completedStations: completedStations(),
     stars: stars(),
     openStations: stations.filter(station => isOpen(station.id)).map(station => station.id),
     activity: current ? {
+      pack: current.pack.index,
       number: current.index + 1, total: stageQuestions.get(current.stageId).length,
       type: current.question.kind, prompt: current.question.prompt,
       choices: current.question.options || current.question.items || current.question.bank || [],
@@ -896,6 +1122,7 @@
   });
 
   window.advanceTime = milliseconds => {
+    LughatiAdventure.steps(milliseconds);
     const frames = Math.min(60, Math.ceil(milliseconds / (1000 / 60)));
     for (let index = 0; index < frames && effects; index++) paintEffects();
   };
