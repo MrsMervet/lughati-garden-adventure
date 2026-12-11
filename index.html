@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f5eb">
+  <meta name="description" content="مغامرة لغوية تفاعلية لمراجعة لغتي للصف الثالث الابتدائي، الفصل الدراسي الأول.">
+  <title>مغامرة لُغَتي | سرّ الحديقة</title>
+  <link rel="icon" href="assets/garden-hero.webp" type="image/webp">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="content.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">انتقل إلى المحتوى</a>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" href="#map" aria-label="مغامرة لغتي، الخريطة">
+        <span class="brand-mark" aria-hidden="true">🌱</span>
+        <span><strong>مغامرة لُغَتي</strong><small>الصَّفُّ الثَّالِثُ الابْتِدَائِيُّ</small></span>
+      </a>
+      <nav class="topnav" aria-label="التنقل الرئيسي">
+        <a href="#map" data-nav="map"><span aria-hidden="true">⌘</span> الخريطة</a>
+        <a href="#garden" data-nav="garden"><span aria-hidden="true">✿</span> حديقتي</a>
+      </nav>
+      <div class="top-actions">
+        <span class="star-counter" id="star-meter" aria-label="النجوم"><span aria-hidden="true">★</span><b id="star-total">٠</b></span>
+        <button class="icon-button" type="button" id="sound-toggle" aria-pressed="true" title="صوت المؤثرات" aria-label="صوت المؤثرات">♪</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell" id="main" tabindex="-1"></main>
+  <noscript><p class="noscript">فعّل جافاسكربت في متصفحك لتبدأ المغامرة.</p></noscript>
+
+  <footer class="shell footer">
+    <span>مغامرة لُغَتي <span aria-hidden="true">·</span> الفَصْلُ الدِّرَاسِيُّ الأَوَّلُ</span>
+    <button type="button" class="text-button" data-action="help">كيف ألعب؟</button>
+  </footer>
+
+  <dialog id="modal" class="dialog" aria-labelledby="modal-title">
+    <div class="dialog-inner">
+      <button type="button" class="icon-button dialog-close" aria-label="إغلاق">×</button>
+      <div id="modal-content"></div>
+    </div>
+  </dialog>
+
+  <canvas id="effects" aria-hidden="true"></canvas>
+</body>
+</html>
