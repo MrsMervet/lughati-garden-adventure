@@ -7,13 +7,10 @@
     station.id,
     station.id === "final" ? finalIds.map(id => questionById.get(id)) : questions.filter(question => question.stage === station.id)
   ]));
-  const stageById = new Map(stations.map(station => [station.id, station]));
   const main = document.querySelector("#main");
   const dialog = document.querySelector("#modal");
   const modalContent = document.querySelector("#modal-content");
   const soundButton = document.querySelector("#sound-toggle");
-  const starTotal = document.querySelector("#star-total");
-  const storageKey = "lughati-garden-v1";
   const ar = new Intl.NumberFormat("ar-SA");
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const letters = ["أ", "ب", "ج", "د"];
@@ -22,8 +19,6 @@
     order: "أُرَتِّبُ", remove: "أَحْذِفُ", open: "أُعَبِّرُ", dictation: "أَسْمَعُ وَأَكْتُبُ", handwriting: "أُجَوِّدُ خَطِّي"
   };
 
-  let state = readState();
-  let streak = 0;
   let drag = null;
   let suppressChipClick = false;
   let screen = { name: "map" };
@@ -33,23 +28,151 @@
   let audioContext = null;
   let dictationPlayer = null;
 
-  function readState() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(storageKey) || "{}");
-      return { records: saved.records || {}, cursors: saved.cursors || {}, seeds: saved.seeds || {}, boosts: saved.boosts || 0, effects: saved.effects !== false };
-    } catch {
-      return { records: {}, cursors: {}, seeds: {}, boosts: 0, effects: true };
-    }
+  const worlds = {
+    girls: {name:"مملكة الأحلام", group:"عالم البنات", start:"ابدئي مغامرتكِ", hero:["نورة","جنى","ريم"],
+      prize:"جوهرة", stages:["قصر القراءة","وادي الكلمات","حديقة الأساليب","جزيرة القواعد","كهف الإملاء","التحدّي الملكي"]},
+    boys: {name:"مغامرة الفضاء", group:"عالم الأولاد", start:"ابدأ مغامرتك", hero:["فوّاز","عمر","زياد"],
+      prize:"قطعة للمركبة", stages:["كوكب القراءة","كوكب الكلمات","مجرّة الأساليب","محطّة القواعد","قمر الإملاء","تحدّي المجرّة"]}
+  };
+  const items = [["🌟","نجمة لامعة",10],["🎧","سمّاعات",20],["🦋","فراشة",25],["⚡","برق",30],["👑","تاج",40],["🛸","طبق طائر",50]];
+  const sky = document.querySelector("#sky");
+  const fallback = new Map();
+  let world, storageKey, player, avatarIndex, flight;
+  let state = blank(), streak = 0;
+  function blank(){
+    return {records:{},cursors:{},coins:0,owned:[],wear:-1,effects:true,streak:0,boxes:[]};
   }
-
-  function save() {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(state));
-    } catch {
-      // The current session can continue when device storage is unavailable.
-    }
+  function read(key){
+    try {return JSON.parse(fallback.get(key) ?? localStorage.getItem(key) ?? "null")}
+    catch {return null}
   }
-
+  function save(){
+    if (!storageKey) return;
+    state.streak = streak;
+    const data = JSON.stringify(state);
+    try {localStorage.setItem(storageKey,data); fallback.delete(storageKey)}
+    catch {fallback.set(storageKey,data); document.querySelector("#storage-alert").hidden=false}
+  }
+  function keyFor(name){
+    return "lughati-heroes-v2/"+world+"/"+name.normalize("NFKC").trim().replace(/\s+/g," ").toLowerCase();
+  }
+  const girl=()=>world==="girls";
+  const title=id=>worlds[world].stages[stations.findIndex(s=>s.id===id)];
+  function avatar(n=state.avatar,wear=state.wear){
+    return `<span class="avatar" style="--col:${n*50}%;--row:${girl()?0:100}%">${items[wear]?`<i>${items[wear][0]}</i>`:""}</span>`;
+  }
+  function actionsHeader(){
+    soundButton.setAttribute("aria-pressed",String(state.effects));
+    soundButton.innerHTML=`<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h4l5-4v14l-5-4H3z" fill="currentColor"/>${state.effects?'<path d="M16 8q4 4 0 8M19 5q7 7 0 14"/>':'<path d="m16 10 5 5m0-5-5 5"/>'}</svg>`;
+    document.querySelector("#profile").innerHTML=player?
+      `<button class="identity" data-action="player" title="ملفي وتغيير اللاعب">${avatar()}<b>${esc(player)}</b> ▾</button>
+      <button class="wallet" data-action="shop" aria-label="المتجر، ${state.coins} عملة"><i class="coin">★</i>${ar.format(state.coins)} <small>المتجر</small></button>`
+      :world?'<a class="pill" href="#home">→ العالمان</a>':'<span class="grade">الصَّفُّ الثَّالِثُ الابْتِدَائِيُّ</span>';
+  }
+  function welcome(){
+    screen={name:"home"};
+    main.innerHTML=`<section class="welcome">
+      <h1 class="logo">أبطال <span>لُغَتي</span></h1>
+      <p class="ribbon">مُغَامَرَتُكَ تَبْدَأُ مِنْ هُنَا!</p>
+      <div class="portals">${Object.entries(worlds).map(([id,w])=>`
+        <a class="portal ${id}" href="#join/${id}">
+          <span class="scene"></span><span class="flag">${w.group}</span>
+          <span class="world-label">${w.name}</span>
+          <span class="launch">${w.start} <b>←</b></span>
+        </a>`).join("")}</div></section>`;
+  }
+  function join(){
+    screen={name:"join"};
+    const w=worlds[world];
+    avatarIndex=0;
+    main.innerHTML=`<form id="join" class="panel">
+      <h1>${w.name}</h1><p>${girl()?"اختاري بطلتكِ":"اختر بطلك"}</p>
+      <div class="portraits">${w.hero.map((name,i)=>`<button type="button" data-hero="${i}" aria-pressed="${!i}">${avatar(i,-1)}${name}</button>`).join("")}</div>
+      <label for="name">اسمي في اللعبة</label>
+      <input id="name" class="answer-input" autocomplete="off" required maxlength="32" placeholder="أكتب اسمي هنا">
+      <p class="hint">يُحفظ التقدّم بهذا الاسم في هذا القسم على نفس المتصفّح. استخدم اسمًا مميّزًا أو لقبًا.</p>
+      <button class="button" type="submit">${w.start} ←</button></form>`;
+    const form=main.querySelector("form"), input=form.querySelector("input");
+    input.oninput=()=>{
+      input.setCustomValidity("");
+      const existing=read(keyFor(input.value));
+      if(existing) selectHero(existing.avatar);
+      form.querySelector("[type=submit]").textContent=existing?"أُكْمِلُ مُغَامَرَتِي ←":w.start+" ←";
+    };
+    form.onsubmit=e=>{
+      e.preventDefault();
+      const name=input.value.trim().replace(/\s+/g," ");
+      if(!/[\p{L}\p{N}]/u.test(name)){
+        input.setCustomValidity("أكتب اسمي أولًا"); input.reportValidity();return;
+      }
+      login(name,avatarIndex);
+      location.hash="map";
+      playSound(true,"portal");
+    };
+  }
+  function selectHero(n){
+    avatarIndex=n;
+    main.querySelectorAll("[data-hero]").forEach((el,i)=>el.setAttribute("aria-pressed",String(i===n)));
+  }
+  function login(name,n){
+    player=name; storageKey=keyFor(name);
+    const old=read(storageKey);
+    state={...blank(),effects:state.effects,...old,avatar:n??old?.avatar??0};
+    streak=state.streak;
+    save();
+    try{sessionStorage.setItem("heroes-active",JSON.stringify([world,name]))}catch{}
+  }
+  function signOut(){
+    storageKey=player=world=null;
+    state={...blank(),effects:state.effects}; streak=0;
+    try{sessionStorage.removeItem("heroes-active")}catch{}
+  }
+  function showPlayer(){
+    showModal(`<h2>${esc(player)}</h2><p>${worlds[world].name} · ${ar.format(completedStations())} من ٦ مراحل</p>
+      <button class="button" data-action="logout">تغيير اللاعب</button>
+      ${read("lughati-garden-v1")?.records && !Object.keys(state.records).length ? '<button class="button ghost" data-action="import">استيراد تقدّمي من الحديقة</button>':""}
+      <button class="button ghost" data-action="reset-dialog">بدء الرحلة من جديد</button>`);
+  }
+  function shop(){
+    showModal(`<h2>متجر الأبطال</h2><p>رصيدي ${ar.format(state.coins)} عملة ذهبية</p><div class="store">${items.map(([icon,name,cost],i)=>{
+      const own=state.owned.includes(i);
+      return `<button data-buy="${i}" ${!own&&state.coins<cost?"disabled":""}><span>${icon}</span>${name}<b>${own?(i===state.wear?"خلع":"ارتداء"):`شراء · ${ar.format(cost)} 🪙`}</b></button>`;
+    }).join("")}</div><p class="hint">تظهر الزينة بجوار شخصيتك. الشراء بعملات اللعبة فقط.</p>`);
+  }
+  function renderMap(){
+    screen={name:"map"};
+    const count=completedStations();
+    main.innerHTML=`<section class="map-view">
+      <h1 class="game-title">${worlds[world].name}</h1>
+      <div class="collection">${girl()?"👑 جواهر التاج":"🚀 أجزاء المركبة"} <span>${Array.from({length:6},(_,i)=>`<i class="${i<count?"got":""}">${girl()?"◆":"★"}</i>`).join("")}</span> ${ar.format(count)} / ٦</div>
+      <div class="trail">
+        <svg class="path" viewBox="0 0 1000 480" preserveAspectRatio="none" aria-hidden="true"><path d="M840 112 Q680 230 500 112 T160 112 Q5 238 160 350 Q330 470 500 350 T840 350"/></svg>
+        ${stations.map(({id},i)=>{
+          const done=stageComplete(id),open=isOpen(id);
+          const icon=(girl()?[0,1,1,2,2,0]:[0,1,2,1,0,2])[i];
+          return `<button type="button" data-stage="${id}" class="stop ${done?"complete":open?"active":"locked"}" ${open?"":"disabled"}>
+            <span class="island" style="--col:${icon*50}%;--row:${girl()?0:100}%;--hue:${[0,0,65,110,0,-40][i]}deg"></span>
+            <strong>${done?(state.boxes.includes(id)?"✓":"🎁"):open?ar.format(i+1):"🔒"}</strong>
+            <span class="stop-name">${title(id)}</span>
+            ${open&&!done?`<small>${stageProgress(id)?`أُكْمِلُ · ${ar.format(stageProgress(id))} من ${ar.format(stageQuestions.get(id).length)}`:"أَلْعَبُ الآنَ"}</small>`:""}
+          </button>`;
+        }).join("")}
+      </div>
+      ${count===6?'<a class="button" href="#done/final">شهادتي 🏆</a>':""}
+    </section>`;
+  }
+  function travel(button){
+    if(flight)return;
+    const dest=button.getBoundingClientRect(), from=document.querySelector(".identity .avatar").getBoundingClientRect();
+    const token=document.createElement("div"); token.className="travel";
+    token.innerHTML=avatar();
+    document.body.append(token);
+    const x=dest.left+dest.width/2-29,y=dest.top+dest.height/2-38;
+    const anim=token.animate([{left:from.left+"px",top:from.top+"px"},{left:(x+from.left)/2+"px",top:(y*.25)+"px",scale:1.5},{left:x+"px",top:y+"px"}],{duration:reduceMotion.matches?0:760,easing:"ease-in-out",fill:"forwards"});
+    flight=anim;playSound(true,"portal");
+    anim.onfinish=()=>{token.remove();flight=null;const id=button.dataset.stage;location.hash=(stageComplete(id)&&!state.boxes.includes(id)?"done/":"play/")+id};
+    anim.oncancel=()=>token.remove();
+  }
   function normalize(value, punctuation = false, reading = false) {
     const cleaned = value.normalize("NFKC").replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, "").trim();
     if (punctuation) return cleaned;
@@ -99,285 +222,126 @@
     return stations.find(station => !stageComplete(station.id)) || stations[stations.length - 1];
   }
 
-  function progressBar(value, total, label) {
-    const percent = Math.round(value * 100 / total);
-    return `<div class="progress" role="progressbar" aria-label="${label}" aria-valuenow="${value}" aria-valuemin="0" aria-valuemax="${total}"><span style="width:${percent}%"></span></div>`;
-  }
 
-  function mapIcon(station) {
-    return `<span class="station-icon" aria-hidden="true">${station.icon}</span>`;
+  function challengeType(question){
+    if(question.kind==="pick")return ["balloon","fish","target"][current.index%3];
+    return question.kind;
   }
-
-  function actionsHeader() {
-    starTotal.textContent = ar.format(stars());
-    document.querySelector("#star-meter").setAttribute("aria-label", "النجوم: " + ar.format(stars()));
-    soundButton.setAttribute("aria-pressed", String(state.effects));
-    soundButton.textContent = state.effects ? "♪" : "♪̸";
-    soundButton.title = state.effects ? "إيقاف المؤثرات" : "تشغيل المؤثرات";
-    for (const link of document.querySelectorAll("[data-nav]")) {
-      const active = link.dataset.nav === (screen.name === "garden" ? "garden" : "map");
-      if (active) link.setAttribute("aria-current", "page");
-      else link.removeAttribute("aria-current");
+  function challengeName(question){
+    return {balloon:"فَرْقَعَةُ الْبَالُونَاتِ",fish:"صَيْدُ الْكَلِمَاتِ",target:"إِصَابَةُ الْهَدَفِ",sort:"السِّلَالُ الذَّكِيَّةُ",order:"أُرَكِّبُ الْجُمْلَةَ",open:"الْكَاتِبُ الصَّغِيرُ"}[challengeType(question)]||kinds[question.kind];
+  }
+  function playStage(id){
+    screen={name:"challenge",id};
+    const list=stageQuestions.get(id);
+    const pending=i=>!state.records[recordKey(id,list[i].id)];
+    const saved=state.cursors[id];
+    const start=list[saved]&&pending(saved)?saved:Math.max(0,list.findIndex((_,i)=>pending(i)));
+    const pack={index:0,indexes:list.map((_,i)=>i)};
+    startQuestion(id,start,stageComplete(id),pack);
+  }
+  function summary(id){
+    screen={name:"done",id};
+    const last=id==="final", closed=!state.boxes.includes(id);
+    const w=worlds[world];
+    main.innerHTML=`<section class="panel result">
+      <div class="prize ${closed?"bounce":last?(girl()?"crown":"rocket"):""}">${closed?"🎁":last?(girl()?"👑":"🚀"):(girl()?"💎":"⚙️")}</div>
+      <h1>${closed?`اكتملت مرحلة ${title(id)}!`:last?(girl()?"اكتمل تاج المملكة!":"انطلقت المركبة!"):`حصلت على ${w.prize}!`}</h1>
+      <p>${esc(player)}، ${closed?"مفاجأة جديدة بانتظارك":last?"أنجزت جميع المهمّات الثمانين في رحلة لُغَتي.":`أنجزت ${ar.format(completedStations())} من ٦ مراحل`}</p>
+      ${closed?'<button class="button gold" data-action="box">أفتح صندوقي</button>':
+        `${last?'<button class="button" data-action="certificate">تحميل شهادة الإنجاز ↓</button>':`<a href="#play/${activeStation().id}" class="button">المرحلة التالية ←</a>`}`}
+      <a class="text-button" href="#map">خريطة المغامرة</a>
+    </section>`;
+    celebrate(80);playSound(true,"portal");
+  }
+  async function certificate(){
+    const name=player, kingdom=worlds[world].name, pink=girl();
+    const canvas=document.createElement("canvas");canvas.width=1800;canvas.height=1270;
+    const ctx=canvas.getContext("2d");
+    await document.fonts.ready;
+    const ink="#243374", hue=pink?"#aa2385":"#1c62c7";
+    const grad=ctx.createLinearGradient(0,0,1800,1270);
+    grad.addColorStop(0,hue);grad.addColorStop(1,pink?"#8156ed":"#00ccec");
+    ctx.fillStyle=grad;ctx.fillRect(0,0,1800,1270);
+    ctx.fillStyle="#fffdf4";ctx.beginPath();ctx.roundRect(44,44,1712,1182,44);ctx.fill();
+    ctx.strokeStyle="#e9aa33";ctx.lineWidth=8;ctx.strokeRect(80,80,1640,1110);
+    ctx.direction="rtl";ctx.textAlign="center";
+    function line(text,y,size,color=ink,weight=800){
+      ctx.font=`${weight} ${size}px Alexandria, sans-serif`;ctx.fillStyle=color;ctx.fillText(text,900,y,1480);
     }
+    for(const x of [80,1720])for(const y of [80,1190]){
+      ctx.fillStyle="#efad2d";ctx.beginPath();ctx.arc(x,y,32,0,Math.PI*2);ctx.fill();
+    }
+    line("أبطال لُغَتي",218,64,hue);
+    line("شَهَادَةُ إِنْجَازٍ",405,118);
+    line(pink?"تُمنح هذه الشهادة للبطلة":"تُمنح هذه الشهادة للبطل",542,48,ink,500);
+    line(name,722,105,hue);
+    ctx.fillStyle="#e9aa33";ctx.fillRect(440,774,920,5);
+    line(`لإتمام جميع مراحل «${kingdom}» بنجاح`,907,54);
+    line("مراجعة لغتي  •  الصف الثالث الابتدائي  •  الفصل الدراسي الأول",1032,37,ink,600);
+    line(new Intl.DateTimeFormat("ar-EG",{dateStyle:"long"}).format(new Date()),1130,36,hue,600);
+    const link=document.createElement("a");link.download=`شهادة أبطال لغتي - ${name}.png`;link.href=canvas.toDataURL();link.click();
   }
+  function renderRoute(focus=false){
+    if(dialog.open)dialog.close();
+    flight?.cancel();flight=null;
+    stopDictation();current=null;
+    const [page,id]=location.hash.slice(1).split("/");
 
-  function gardenCard(standalone = false) {
-    const completed = completedStations();
-    const stageText = [
-      "مع كل محطّة تُكْمِلها، تنمو حديقتك.",
-      "أنبتت البذرة أولى أوراقها. واصِل الرحلة!",
-      "كبرت الشتلة، وظهرت أوراقٌ جديدة.",
-      "امتدّت الأغصان وبدأت البراعم تظهر.",
-      "بدأت الزهور تتفتّح في الحديقة.",
-      "بقيت محطّة واحدة لتزهر حديقتك.",
-      "أزهرت الحديقة! لقد أتممت المغامرة."
-    ][completed];
-    return `<section class="garden-card">
-      <canvas class="garden-art" aria-hidden="true"></canvas>
-      <div class="garden-card-body">
-        <div class="garden-card-head"><h2>حديقتي</h2><span>${ar.format(completed)} من ${ar.format(stations.length)}</span></div>
-        <p>${stageText}</p>
-        ${progressBar(completed, stations.length, "نمو الحديقة")}
-        ${standalone ? "" : '<a class="button" href="#garden">شاهِدْ حديقتك <span aria-hidden="true">←</span></a>'}
-      </div>
-    </section>`;
+    if(page==="join" && Object.hasOwn(worlds,id)){signOut();world=id;join()}
+    else if(!player||!page||page==="home"){signOut();welcome()}
+    else if(page==="play"&&isOpen(id))playStage(id);
+    else if(page==="done"&&isOpen(id)&&stageComplete(id))summary(id);
+    else renderMap();
+    document.body.className=world||"home";
+    document.body.dataset.screen=main.dataset.view=screen.name;
+    actionsHeader();
+    window.scrollTo(0,0);
+    if(focus)main.focus({preventScroll:true});
   }
-
-  function packsFor(stageId) {
-    const rounds = stageQuestions.get(stageId);
-    const count = rounds.length > 16 ? 4 : rounds.length < 7 ? 2 : 3;
-    return Array.from({ length: count }, (_, index) => {
-      const start = Math.floor(rounds.length * index / count);
-      const stop = Math.floor(rounds.length * (index + 1) / count);
-      const indexes = Array.from({ length: stop - start }, (_, offset) => start + offset);
-      const done = indexes.every(i => state.records[recordKey(stageId, rounds[i].id)]);
-      return { id: String(index), index, indexes, done, label: "الصندوق " + ar.format(index + 1) };
-    }).map((pack, index, packs) => ({ ...pack, open: index === 0 || packs[index - 1].done }));
-  }
-
-  function gameGates(stageId) {
-    if (stageId !== "hub") return packsFor(stageId);
-    return stations.map(station => ({
-      id: station.id, label: station.title, open: isOpen(station.id), done: stageComplete(station.id)
-    }));
-  }
-
-  function lightCharge() {
-    return Math.min(3, Math.max(0, Object.keys(state.seeds).length - state.boosts * 3));
-  }
-
-  function updateCharge() {
-    const button = main.querySelector(".game-boost");
-    if (!button) return;
-    const charge = lightCharge();
-    button.disabled = charge < 3;
-    button.querySelector("small").textContent = ar.format(charge) + " من ٣";
-  }
-
-  function gameShell(stageId, paused = false) {
-    const hub = stageId === "hub";
-    const area = hub ? null : stageById.get(stageId);
-    const gates = gameGates(stageId);
-    const goal = gates.find(gate => gate.open && !gate.done);
-    const progress = hub ? completedStations() : gates.filter(gate => gate.done).length;
-    return `<section class="game-view game-${stageId} ${paused ? "game-in-puzzle" : ""}" aria-label="${hub ? "عالم مغامرة لغتي" : area.title}">
-      <div class="game-hud">
-        <div class="hud-identity">
-          ${hub ? '<span class="hud-emblem" aria-hidden="true">✦</span>' : '<a class="game-back" href="#map" aria-label="العودة إلى عالم المغامرة">→</a>'}
-          <div><div class="hud-kicker">${hub ? "مُغَامَرَةُ لُغَتِي" : "سِرُّ الحَدِيقَةِ"}</div>
-          <h1>${hub ? 'سِرُّ <em>الحَدِيقَةِ</em>' : area.title}</h1></div>
-        </div>
-        <div class="hud-inventory">
-          <span class="hud-token" title="بذور الضوء"><span aria-hidden="true">◆</span> <strong id="seed-meter">${ar.format(Object.keys(state.seeds).length)}</strong><small>بذرة</small></span>
-          <span class="hud-token hud-doors"><span aria-hidden="true">◈</span> ${ar.format(progress)} من ${ar.format(gates.length)}</span>
-          <button class="hud-icon" type="button" data-action="fullscreen" aria-label="شاشة كاملة" title="شاشة كاملة">⛶</button>
-        </div>
-      </div>
-      <div class="game-frame">
-        <canvas class="game-world" aria-label="حرّك فواز بالأسهم أو اضغط على الأرض واستخدم Enter لفتح البوابة." tabindex="0"></canvas>
-        <div class="game-status"><span class="game-status-light" aria-hidden="true"></span><span data-game-notice role="status">${goal ? (hub ? "اعبر إلى " : "افتح ") + goal.label : "جميع البوابات مفتوحة!"}</span></div>
-        ${paused ? "" : `<div class="game-dpad" role="group" aria-label="أزرار الحركة">
-          <button type="button" class="dpad-up" data-direction="ArrowUp" aria-label="أعلى">↑</button>
-          <button type="button" class="dpad-left" data-direction="ArrowLeft" aria-label="يسار">←</button>
-          <button type="button" class="dpad-right" data-direction="ArrowRight" aria-label="يمين">→</button>
-          <button type="button" class="dpad-down" data-direction="ArrowDown" aria-label="أسفل">↓</button>
-        </div>
-        <div class="game-controls">
-          <button class="game-boost" type="button" data-action="boost" ${lightCharge() < 3 ? "disabled" : ""}><b aria-hidden="true">⚡</b><span>دَفْعَةُ ضَوْءٍ<small>${ar.format(lightCharge())} من ٣</small></span></button>
-          <button class="game-target" type="button" data-action="guide" data-goal="${goal?.id || ""}" ${goal ? "" : "hidden"}><b aria-hidden="true">◎</b><span>دَلِيلُ الطَّرِيقِ</span></button>
-          <button class="game-use" type="button" data-action="use" aria-label="تفاعل"><b aria-hidden="true">✦</b><span>افْتَحْ</span></button>
-        </div>`}
-      </div>
-      <div class="game-toolbelt">
-        <span class="game-desktop-help"><kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd> <kbd>←</kbd> للحركة · <kbd>Enter</kbd> للفتح · <kbd>Shift</kbd> لدفعة الضوء</span>
-        <span class="game-touch-help">المس الأرض للتحرّك</span>
-        ${hub ? `<div class="gate-select"><label for="travel-stop">بَوَّابَاتُ الْعَالَمِ</label><select id="travel-stop" aria-label="اختر بوابة مفتوحة">${gates.map(gate => `<option value="${gate.id}" ${gate.open ? "" : "disabled"} ${gate.id === goal?.id ? "selected" : ""}>${gate.done ? "✓ " : gate.open ? "" : "🔒 "}${gate.label}</option>`).join("")}</select><button class="hud-icon" data-action="travel" type="button" aria-label="اذهب إلى البوابة المختارة">←</button></div>` : '<a href="#map" class="game-return">← سَاحَةُ الْبَوَّابَاتِ</a>'}
-      </div>
-    </section>`;
-  }
-
-  function mountWorld(stageId, paused = false) {
-    const world = main.querySelector(".game-world");
-    LughatiAdventure.start({
-      canvas: world,
-      id: stageId,
-      themeIndex: Math.max(0, stations.findIndex(station => station.id === stageId)),
-      nodes: gameGates(stageId),
-      paused,
-      taken: id => state.seeds[id],
-      onSeed(id) {
-        state.seeds[id] = true;
-        save();
-        const meter = main.querySelector("#seed-meter");
-        if (!meter) return;
-        meter.textContent = ar.format(Object.keys(state.seeds).length);
-        meter.closest(".hud-token").animate([{ transform: "scale(1)" }, { transform: "scale(1.16)" }, { transform: "scale(1)" }], reduceMotion.matches ? 0 : 380);
-        updateCharge();
-        playSound(true, "seed");
-      },
-      onBoost() {
-        if (lightCharge() < 3) return false;
-        state.boosts++;
-        save();
-        updateCharge();
-        playSound(true, "portal");
-        return true;
-      },
-      onNear(node) {
-        const use = main.querySelector(".game-use");
-        if (!use) return;
-        use.classList.toggle("game-ready", !!node?.open);
-        use.querySelector("span").textContent = node?.open ? (stageId === "hub" ? "ادْخُلْ" : "افْتَحِ الصُّنْدُوقَ") : "افْتَحْ";
-      },
-      onArrive(node) {
-        main.querySelector("[data-game-notice]").textContent = "✦ " + node.label;
-        playSound(true, "portal");
-      },
-      onActivate(node) {
-        location.hash = stageId === "hub" ? "field/" + node.id : "play/" + stageId + "/" + node.id;
+  function handleMenu(button,action){
+    const data=button.dataset;
+    if(data.hero!==undefined){selectHero(Number(data.hero));playSound(true,"place")}
+    else if(data.stage)travel(button);
+    else if(data.buy!==undefined){
+      const i=Number(data.buy);
+      if(!state.owned.includes(i)){
+        if(state.coins<items[i][2])return true;
+        state.coins-=items[i][2];state.owned.push(i);
       }
-    });
-  }
-
-  function renderMap() {
-    main.dataset.view = "world";
-    main.innerHTML = gameShell("hub");
-    mountWorld("hub");
-  }
-
-  function renderField(stageId) {
-    main.dataset.view = "world";
-    main.innerHTML = gameShell(stageId);
-    mountWorld(stageId);
-  }
-
-  function renderLoot(stageId, pack) {
-    main.dataset.view = "reward";
-    const station = stageById.get(stageId);
-    const next = packsFor(stageId).find(box => box.open && !box.done);
-    main.innerHTML = `<section class="quest-victory theme-${station.theme}">
-      <div class="victory-keepsake" aria-hidden="true">✦</div>
-      <div class="victory-symbol" aria-hidden="true">🗝️</div>
-      <h1>فَتَحْتَ ${pack.label}!</h1>
-      <p>${next ? "ظهر " + next.label + " في الساحة." : "أُنجِزَتْ مهمّات المحطّة."}</p>
-      <a class="button gold" href="#field/${stageId}">أَكْمِلِ اللَّعِبَ <span aria-hidden="true">←</span></a>
-    </section>`;
-    celebrate(35);
-  }
-
-  function renderGarden() {
-    main.innerHTML = `<div class="stage-header"><a class="breadcrumb" href="#map"><span aria-hidden="true">→</span> عَوْدَةٌ إِلَى الْخَرِيطَةِ</a></div>
-      <div class="section-heading"><div><h1>حَدِيقَتِي</h1><p>كُلُّ مَحَطَّةٍ تُنْبِتُ وَرَقَةً وَتَمْنَحُكَ شَارَةً.</p></div></div>
-      <div class="garden-layout">
-        ${gardenCard(true)}
-        <section class="garden-badges"><h2>شَارَاتِي</h2><ol class="badge-list">
-        ${stations.map(station => {
-          const has = stageComplete(station.id);
-          return `<li class="theme-${station.theme} ${has ? "" : "unearned"}"><span aria-hidden="true">${has ? station.icon : "◌"}</span><span>${station.badge}</span><small>${has ? "اكتسبتها" : "قريبًا"}</small></li>`;
-        }).join("")}</ol></section>
-      </div>
-      <div class="garden-settings"><p>يُحفَظ تقدّمك على هذا المتصفح.</p><button type="button" class="text-button" data-action="reset-dialog">مسح التقدّم</button></div>`;
-    drawGarden();
-  }
-
-  function drawGarden() {
-    const canvas = main.querySelector(".garden-art");
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const scale = Math.min(devicePixelRatio || 1, 2);
-    canvas.width = Math.max(1, Math.round(rect.width * scale));
-    canvas.height = Math.max(1, Math.round(rect.height * scale));
-    const ctx = canvas.getContext("2d");
-    const wide = rect.width;
-    const high = rect.height;
-    ctx.scale(scale, scale);
-    if (!wide || !high) return;
-    const background = ctx.createLinearGradient(0, 0, 0, high);
-    background.addColorStop(0, "#d4e8cc");
-    background.addColorStop(1, "#f3edcd");
-    ctx.fillStyle = background;
-    ctx.fillRect(0, 0, wide, high);
-
-    function ellipse(x, y, rx, ry, color, angle = 0) {
-      ctx.beginPath();
-      ctx.ellipse(x, y, rx, ry, angle, 0, Math.PI * 2);
-      ctx.fillStyle = color;
-      ctx.fill();
+      state.wear=state.wear===i?-1:i;save();actionsHeader();shop();playSound(true,"seed");
     }
-
-    ellipse(wide * .28, high * .23, 15, 15, "#fff2b8");
-    ellipse(wide * .2, high * 1.11, wide * .45, high * .31, "#b7d1ac");
-    ellipse(wide * .77, high * 1.12, wide * .57, high * .35, "#a6c8a0");
-    ellipse(wide * .51, high * .87, Math.min(wide * .23, 65), high * .055, "#89a976");
-    ellipse(wide * .51, high * .85, Math.min(wide * .14, 38), high * .032, "#73915c");
-
-    const completed = completedStations();
-    const mid = wide * .51;
-    const base = high * .84;
-    if (completed === 0) {
-      ellipse(mid, base - 3, 6, 3, "#986631", -.45);
-      return;
+    else if(action==="box"){
+      const id=screen.id;
+      if(!state.boxes.includes(id)){state.boxes.push(id);state.coins+=10;save();actionsHeader()}
+      summary(id);
+      main.querySelector(".result p").insertAdjacentHTML("afterend","<p>مكافأة الصندوق · ١٠ عملات ذهبية</p>");
     }
-    const peak = high * (.68 - completed * .082);
-    ctx.strokeStyle = "#326548";
-    ctx.lineWidth = 4;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(mid, base);
-    ctx.quadraticCurveTo(mid + 4, .57 * high, mid - 6, peak);
-    ctx.stroke();
-    for (let index = 0; index <= completed; index++) {
-      const direction = index % 2 === 0 ? -1 : 1;
-      const y = base - (index + 1) * (base - peak) / (completed + 2);
-      const size = Math.min(20, wide * .087) * (1 - index * .062);
-      ellipse(mid + direction * size * .75, y - 5, size, 5 + size * .22, index % 2 ? "#6da158" : "#3e8656", direction * -.43);
-    }
-    if (completed >= 4) {
-      const blooms = completed - 3;
-      for (let index = 0; index < blooms; index++) {
-        const angle = (index - (blooms - 1) / 2) * 1.3;
-        const x = mid - 6 + Math.sin(angle) * 26;
-        const y = peak + Math.abs(angle) * 14;
-        ctx.beginPath();
-        ctx.moveTo(mid - 4, peak + 22);
-        ctx.lineTo(x, y);
-        ctx.stroke();
-        for (let petal = 0; petal < 5; petal++) {
-          const phase = petal * Math.PI * .4;
-          ellipse(x + Math.cos(phase) * 6, y + Math.sin(phase) * 6, 4.7, 4.7, index % 2 ? "#e7a88e" : "#ffda77");
-        }
-        ellipse(x, y, 4.3, 4.3, "#ad7740");
+    else if(action==="certificate")void certificate();
+    else if(action==="shop")shop();
+    else if(action==="player")showPlayer();
+    else if(action==="logout")location.hash="home";
+    else if(action==="help")showModal(`<h2>كيف ألعب؟</h2><ol>
+      <li>اختر عالمك وشخصيتك واكتب اسمًا مميّزًا. للمتابعة استخدم نفس القسم والاسم والمتصفّح.</li>
+      <li>اضغط على المرحلة المضيئة. اقرأ النص إذا احتجت إليه، ثم أجب واضغط على زرّ التحقّق.</li>
+      <li>كل إجابة صحيحة جديدة تمنحك عملتين، وكل خمس إجابات صحيحة متتالية تمنحك خمس عملات إضافية. تُحفظ تدريبات التعبير والخط دون تقييم.</li>
+      <li>أَكمِل المرحلة وافتح صندوقك. اضغط على العملات لشراء زينة، أو على اسمك لتغيير اللاعب.</li></ol>`);
+    else if(action==="import"){
+      const old=read("lughati-garden-v1");
+      if(old?.records&&!Object.keys(state.records).length){
+        state.records=old.records;state.coins=2*stars();
+        save();renderRoute(true);
       }
     }
+    else if(action==="reset-dialog")showModal(`<h2>بدء رحلة جديدة؟</h2><p>سيُمسح تقدّم ${esc(player)} وعملاته وزينته في ${worlds[world].name} فقط.</p><button class="button warn" data-action="reset-confirm">مسح تقدّمي</button><button class="button ghost" data-action="close">إلغاء</button>`);
+    else if(action==="reset-confirm"){
+      state={...blank(),avatar:state.avatar,effects:state.effects};streak=0;save();dialog.close();
+      if(location.hash==="#map")renderRoute(true);else location.hash="map";
+    }
+    else if(action==="close")dialog.close();
+    else if(action==="fullscreen")toggleFullscreen();
+    else return false;
+    return true;
   }
-
-  function initialIndex(stageId, pack) {
-    const rounds = stageQuestions.get(stageId);
-    const saved = Number(state.cursors[stageId]);
-    if (Number.isInteger(saved) && pack.indexes.includes(saved) && !state.records[recordKey(stageId, rounds[saved].id)]) return saved;
-    return pack.indexes.find(index => !state.records[recordKey(stageId, rounds[index].id)]) ?? pack.indexes[0];
-  }
-
   function startQuestion(stageId, index, practice, pack) {
     const list = stageQuestions.get(stageId);
     const question = list[index];
@@ -393,37 +357,38 @@
     actionsHeader();
   }
 
+  function streakMeter(){
+    const filled=streak%5 || (streak?5:0);
+    return '<span>مكافأة الخمس</span>'+Array.from({length:5},(_,i)=>'<i class="'+(filled>i?'lit':'')+'">★</i>').join("")+'<b>+٥ 🪙</b>';
+  }
+
   function renderStage() {
     const { stageId, index, question, pack } = current;
-    const station = stageById.get(stageId);
     const list = stageQuestions.get(stageId);
     const round = pack.indexes.indexOf(index);
     const previouslyDone = current.record && !current.practice && !current.submitted;
-    if (!main.querySelector(".challenge-overlay")) {
-      main.dataset.view = "challenge";
-      main.innerHTML = gameShell(stageId, true) + '<div class="challenge-overlay"></div>';
-      mountWorld(stageId, true);
-    }
-    main.querySelector(".challenge-overlay").innerHTML = `<section class="challenge-window theme-${station.theme}" aria-labelledby="question-title">
+
+    main.innerHTML = `<section class="challenge-window" aria-labelledby="question-title">
       <div class="challenge-top">
-        <div class="challenge-locator"><span aria-hidden="true">✦</span> ${station.title} <span aria-hidden="true">/</span> ${pack.label}</div>
-        <a class="challenge-close" href="#field/${stageId}" aria-label="العودة إلى الساحة">×</a>
+        <div class="challenge-locator">${title(stageId)}</div>
+        <a class="challenge-close" href="#map">الخريطة ←</a>
       </div>
       <div class="challenge-content">
         <div class="challenge-meta">
-          <span class="kind-tag">${kinds[question.kind]}</span>
+          <span class="kind-tag">${challengeName(question)}</span>
           <div class="challenge-tracker" id="step-list" aria-label="خطوات التحدي">${stepMarkup(list, pack)}</div>
           <span class="question-count">${ar.format(round + 1)} من ${ar.format(pack.indexes.length)}</span>
         </div>
+        <div class="streak" id="streak">${streakMeter()}</div>
         <section class="question-pane kind-${question.kind}" aria-labelledby="question-title">
           <h2 class="question-title" id="question-title" tabindex="-1">${esc(question.prompt)}</h2>
-          ${question.story ? '<button class="button quiet story-button" type="button" data-action="story">📖 اقْرَأِ النَّصَّ</button>' : ""}
+          ${question.story ? '<button class="button quiet story-button" type="button" data-action="story">📖 أَقْرَأُ النَّصَّ</button>' : ""}
           ${question.context ? `<p class="question-context">${esc(question.context)}</p>` : ""}
           ${question.image ? `<img class="question-picture" src="${esc(question.image)}" alt="${question.id.endsWith("play") ? "طفلتان تلعبان قرب خيمة في الحديقة" : "أطفال يتعاونون في غرس شتلة"}">` : ""}
           <div class="question-content" id="answer-area">${previouslyDone ? "" : answerMarkup()}</div>
           <div class="feedback${previouslyDone ? " info" : ""}" id="feedback" role="status" aria-live="polite">${previouslyDone ? "سبق أن أتممت هذه المهمّة." : ""}</div>
           <div class="question-footer">
-            ${previouslyDone ? '<button class="button check-button" type="button" data-action="next">التَّالِي <span class="arrow" aria-hidden="true">←</span></button><button type="button" class="button ghost" data-action="practice">أُحَاوِلُ مِنْ جَدِيدٍ</button>' : `<button class="button check-button" type="button" data-action="check">${question.kind === "open" || question.kind === "handwriting" ? "أَحْفَظُ إِجَابَتِي" : "تَحَقَّقْ"} <span aria-hidden="true">✓</span></button>`}
+            ${previouslyDone ? '<button class="button check-button" type="button" data-action="next">التَّالِي <span class="arrow" aria-hidden="true">←</span></button><button type="button" class="button ghost" data-action="practice">أُحَاوِلُ مِنْ جَدِيدٍ</button>' : `<button class="button check-button" type="button" data-action="check">${question.kind === "open" || question.kind === "handwriting" ? "أَحْفَظُ إِجَابَتِي" : "أَتَحَقَّقُ"} <span aria-hidden="true">✓</span></button>`}
             ${round > 0 ? '<button class="text-button" type="button" data-action="prev">السَّابِقُ</button>' : ""}
             ${previouslyDone ? "" : '<button class="text-button defer-button" type="button" data-action="defer">أَحُلُّهَا لاحِقًا</button>'}
           </div>
@@ -431,6 +396,12 @@
       </div>
     </section>`;
     mountAnswer();
+    centerStep();
+  }
+
+  function centerStep(){
+    const steps=main.querySelector("#step-list"),active=steps.querySelector(".current");
+    if(active)steps.scrollLeft+=active.getBoundingClientRect().left-steps.getBoundingClientRect().left+(active.offsetWidth-steps.clientWidth)/2;
   }
 
   function stepMarkup(list, pack) {
@@ -448,7 +419,7 @@
       case "write": return '<label><span class="question-instruction">أكتب إجابتي.</span><textarea id="answer-text" class="answer-input" rows="2" maxlength="320" autocomplete="off" spellcheck="false"></textarea></label>';
       case "open": return '<label><span class="question-instruction">أكتب جملتي.</span><textarea id="answer-text" class="answer-input" rows="3" maxlength="400" autocomplete="off" spellcheck="false"></textarea></label>';
       case "dictation": return '<button type="button" class="button quiet dictation-action" data-action="audio">▶ اِسْتَمِعْ لِلْإِمْلَاءِ</button><label><span class="question-instruction">أكتب ما سمعته.</span><textarea id="answer-text" class="answer-input" rows="2" maxlength="320" autocomplete="off" spellcheck="false"></textarea></label>';
-      case "pick": return `<div class="choice-list">${question.options.map((option, index) => `<button class="choice" type="button" data-option="${index}" aria-pressed="${current.selected === index}"><span aria-hidden="true">${letters[index]}</span>${esc(option)}</button>`).join("")}</div>`;
+      case "pick": return `<div class="choice-list ${challengeType(question)}">${question.options.map((option, index) => `<button class="choice" type="button" data-option="${index}" aria-pressed="${current.selected === index}"><span aria-hidden="true">${letters[index]}</span>${esc(option)}</button>`).join("")}</div>`;
       case "gaps": return gapMarkup(question);
       case "order": return orderMarkup();
       case "remove": return removeMarkup();
@@ -582,6 +553,7 @@
     if (!box) return;
     box.className = `feedback ${style}`;
     box.textContent = label;
+    if(style==="wrong"||style==="info")box.scrollIntoView({block:"nearest"});
   }
 
   function refreshAnswer(selector) {
@@ -639,7 +611,8 @@
       return;
     }
     if (!result) {
-      streak = 0;
+      streak = 0; save();
+      main.querySelector("#streak").innerHTML=streakMeter();
       main.querySelector(".challenge-window")?.animate([
         { transform: "translateX(0)" }, { transform: "translateX(6px)" },
         { transform: "translateX(-6px)" }, { transform: "translateX(0)" }
@@ -647,7 +620,7 @@
       const retries = (current.retries || 0) + 1;
       current.retries = retries;
       const reminder = retries > 1 && question.story ? " يمكنك الرجوع إلى النص." : "";
-      feedback("جرّب مرّةً أخرى." + reminder, "wrong");
+      feedback((girl()?"جرّبي مرّةً أخرى.":"جرّب مرّةً أخرى.") + reminder, "wrong");
       playSound(false);
       return;
     }
@@ -664,21 +637,26 @@
       }
     }
     state.records[key] = newRecord;
+    let reward=0;
+    if(earned && result!=="saved"){
+      streak++;
+      reward=streak%5===0?7:2;
+      state.coins+=reward;
+    }
     save();
     actionsHeader();
-    if (result === "saved") {
-      feedback("حَفِظْنَا إِجَابَتَكَ ✓", "ok");
-    } else {
-      if (earned) streak++;
-      const bonus = earned && streak > 1 ? " · سلسلة ×" + ar.format(streak) : "";
-      feedback(earned ? "أَحْسَنْتَ! إِجَابَةٌ صَحِيحَةٌ · +١ نجمة" + bonus : "أَحْسَنْتَ! إِجَابَةٌ صَحِيحَةٌ", "ok");
+    if(result==="saved")feedback("حُفِظَ التَّدْرِيبُ ✓","ok");
+    else {
+      feedback((girl()?"أَحْسَنْتِ!":"أَحْسَنْتَ!")+(reward===7?" مكافأة خمس إجابات متتالية! +٧ عملات":reward?" +٢ 🪙":" إجابة صحيحة"),"ok");
       main.querySelector(".challenge-window").classList.add("challenge-victory");
+      document.querySelector(".identity .avatar").classList.add("cheer");
     }
     if (earned) celebrate(stageComplete(stageId) ? 45 : 16);
     playSound(true);
     main.querySelectorAll("#answer-area button:not(.dictation-action), #answer-area input, #answer-area textarea").forEach(control => {
       control.disabled = true;
     });
+    main.querySelector("#streak").innerHTML=streakMeter();
     const check = main.querySelector(".check-button");
     check.dataset.action = "next";
     check.innerHTML = 'التَّالِي <span class="arrow" aria-hidden="true">←</span>';
@@ -687,8 +665,10 @@
     const rounds = stageQuestions.get(stageId);
     const pack = current.pack;
     const partDone = pack.indexes.every(i => state.records[recordKey(stageId, rounds[i].id)]);
-    if (partDone) check.firstChild.textContent = "افتح الصندوق ";
+    if (partDone && (!current.practice||current.index===rounds.length-1)) check.firstChild.textContent = state.boxes.includes(stageId)?"النتيجة ":"صندوق المفاجآت ";
     main.querySelector("#step-list").innerHTML = stepMarkup(rounds, pack);
+    centerStep();
+    main.querySelector(".question-footer").scrollIntoView({block:"nearest"});
   }
 
   function nextQuestion(deferred = false) {
@@ -696,7 +676,8 @@
     const rounds = stageQuestions.get(stageId);
     const pending = pack.indexes.filter(candidate => !state.records[recordKey(stageId, rounds[candidate].id)]);
     if (!pending.length) {
-      location.hash = stageComplete(stageId) ? "done/" + stageId : "loot/" + stageId + "/" + pack.id;
+      if(current.practice&&index+1<rounds.length){moveQuestion(index+1,true);return}
+      location.hash="done/"+stageId;
       return;
     }
     const target = pending.find(candidate => candidate > index) ?? pending.find(candidate => candidate !== index);
@@ -710,64 +691,9 @@
   function moveQuestion(index, practice = false) {
     if (!current?.pack.indexes.includes(index)) return;
     stopDictation();
-    startQuestion(current.stageId, index, practice, current.pack);
+    startQuestion(current.stageId, index, practice||stageComplete(current.stageId), current.pack);
     window.scrollTo({ top: 0, behavior: "instant" });
     main.querySelector("#question-title")?.focus({ preventScroll: true });
-  }
-
-  function renderSummary(stageId) {
-    main.dataset.view = "reward";
-    const station = stageById.get(stageId);
-    const index = stations.indexOf(station);
-    const next = stations[index + 1];
-    const rounds = stageQuestions.get(stageId);
-    const stageStars = rounds.filter(question => state.records[recordKey(stageId, question.id)]?.type === "correct").length;
-    main.innerHTML = `<div class="stage-header"><a class="breadcrumb" href="#map"><span aria-hidden="true">→</span> عَوْدَةٌ إِلَى الْخَرِيطَةِ</a></div>
-      <section class="summary-panel quest-victory theme-${station.theme}">
-        <div class="victory-keepsake" aria-hidden="true">✦</div>
-        ${mapIcon(station)}
-        <h1>${next ? "أَتْمَمْتَ الْمَحَطَّةَ!" : "أَزْهَرَتْ حَدِيقَتُكَ!"}</h1>
-        <p>حَصَلْتَ عَلَى شَارَةِ «${station.badge}».</p>
-        <ul class="summary-stats"><li><strong>${ar.format(rounds.length)}</strong> مهمّة مكتملة</li><li><strong>${ar.format(stageStars)}</strong> نجمة</li></ul>
-        <div class="summary-actions">
-          <a class="button gold" href="${next ? "#map" : "#garden"}">${next ? "اعْبُرْ لِلْمَحَطَّةِ التَّالِيَةِ" : "شَاهِدْ حَدِيقَتَكَ"} <span aria-hidden="true">←</span></a>
-          <a class="button ghost" href="#map">الْخَرِيطَةُ</a>
-        </div>
-      </section>`;
-    celebrate(48);
-  }
-
-  function renderRoute(focus = false) {
-    if (drag) finishDrag({ pointerId: drag.pointer }, true);
-    LughatiAdventure.stop();
-    stopDictation();
-    if (dialog.open) dialog.close();
-    const [name, id, packId] = location.hash.slice(1).split("/");
-    current = null;
-    main.replaceChildren();
-    main.dataset.view = "";
-    if (name === "garden") {
-      screen = { name: "garden" };
-      renderGarden();
-    } else if (stageById.has(id) && isOpen(id) && ["field", "play", "done", "loot"].includes(name)) {
-      const pack = packsFor(id).find(item => item.id === packId);
-      screen = { name, id };
-      if (name === "done" && stageComplete(id)) renderSummary(id);
-      else if (name === "loot" && pack?.done) renderLoot(id, pack);
-      else if (name === "play" && pack?.open) startQuestion(id, initialIndex(id, pack), false, pack);
-      else {
-        screen = { name: "field", id };
-        renderField(id);
-      }
-    } else {
-      screen = { name: "map" };
-      renderMap();
-    }
-    actionsHeader();
-    if (focus) {
-      window.scrollTo({ top: 0, behavior: "instant" });
-      (main.querySelector(".question-title, .game-world:not(.game-in-puzzle .game-world)") || main).focus({ preventScroll: true });
-    }
   }
 
   function showModal(content) {
@@ -833,7 +759,7 @@
 
   function celebrate(count) {
     if (reduceMotion.matches) return;
-    const colors = ["#e1a83e", "#73ae75", "#f0ce75", "#cb877e", "#91bba2"];
+    const colors = ["#ffcc1c","#27e5bd","#f92082","#9732ff","#17bcff"];
     const canvas = document.querySelector("#effects");
     canvas.width = innerWidth;
     canvas.height = innerHeight;
@@ -894,50 +820,9 @@
     const button = event.target.closest("button");
     if (!button || button.disabled) return;
     const { action } = button.dataset;
-    if (action === "help") {
-      showModal('<h2>كَيْفَ أَلْعَبُ؟</h2><ol><li>المس الأرض أو استخدم الأسهم لتحريك فَوّاز.</li><li>اقترب من بوابة مضيئة واضغط «افتح» أو Enter. دليل الطريق يساعدك على الوصول إليها.</li><li>افتح الصناديق بحلّ أسئلة المراجعة، واجمع بذور الضوء أثناء الحركة.</li></ol>');
-      return;
-    }
-    if (action === "reset-dialog") {
-      showModal('<h2>مَسْحُ التَّقَدُّمِ</h2><p>إذا مسحت تقدّمك، ستعود إلى المحطّة الأولى وتبدأ حديقتك من جديد.</p><button class="button warn" type="button" data-action="reset-confirm">امْسَحِ التَّقَدُّمَ</button><button class="button ghost" type="button" data-action="close">إِلْغَاءٌ</button>');
-      return;
-    }
-    if (action === "reset-confirm") {
-      state = { records: {}, cursors: {}, seeds: {}, boosts: 0, effects: state.effects };
-      streak = 0;
-      LughatiAdventure.clearPositions();
-      save();
-      dialog.close();
-      if (location.hash === "#map") renderRoute(true);
-      else location.hash = "map";
-      return;
-    }
-    if (action === "close") {
-      dialog.close();
-      return;
-    }
-    if (action === "guide") {
-      LughatiAdventure.go(button.dataset.goal);
-      return;
-    }
-    if (action === "travel") {
-      LughatiAdventure.go(main.querySelector("#travel-stop").value);
-      return;
-    }
-    if (action === "use") {
-      LughatiAdventure.use();
-      return;
-    }
-    if (action === "boost") {
-      LughatiAdventure.boost();
-      return;
-    }
-    if (action === "fullscreen") {
-      toggleFullscreen();
-      return;
-    }
-    if (!current) return;
 
+    if(handleMenu(button,action))return;
+    if(!current)return;
     const { question } = current;
     if (button.dataset.step !== undefined) {
       moveQuestion(Number(button.dataset.step));
@@ -962,7 +847,7 @@
       const index = Number(button.dataset[target]);
       switch (target) {
         case "option": {
-          current.selected = index;
+          current.selected = index;playSound(true,"place");
           for (const option of main.querySelectorAll("[data-option]")) {
             const selected = Number(option.dataset.option) === index;
             option.classList.toggle("selected", selected);
@@ -1087,7 +972,7 @@
   });
 
   function toggleFullscreen() {
-    if (!main.querySelector(".game-view") || current) return;
+
     if (document.fullscreenElement) {
       void document.exitFullscreen().catch(() => {});
     } else if (document.documentElement.requestFullscreen) {
@@ -1099,33 +984,22 @@
     if (event.key.toLowerCase() === "f" && !event.repeat && !dialog.open && !event.target.closest?.("input,textarea,select")) toggleFullscreen();
   });
   window.addEventListener("hashchange", () => renderRoute(true));
-  window.addEventListener("resize", () => {
-    if (main.querySelector(".garden-art")) drawGarden();
-  });
 
-  window.render_game_to_text = () => JSON.stringify({
-    screen: screen.name,
-    world: LughatiAdventure.snapshot(),
-    seeds: Object.keys(state.seeds).length,
-    charge: lightCharge(),
-    station: screen.id || activeStation().id,
-    completedStations: completedStations(),
-    stars: stars(),
-    openStations: stations.filter(station => isOpen(station.id)).map(station => station.id),
-    activity: current ? {
-      pack: current.pack.index,
-      number: current.index + 1, total: stageQuestions.get(current.stageId).length,
-      type: current.question.kind, prompt: current.question.prompt,
-      choices: current.question.options || current.question.items || current.question.bank || [],
-      submitted: current.submitted, status: main.querySelector("#feedback")?.textContent || ""
-    } : null
+  window.render_game_to_text=()=>JSON.stringify({
+    screen:screen.name,world,player,avatar:state.avatar,coins:state.coins,streak,
+    completedStations:completedStations(),station:screen.id, openStages:stations.filter(s=>isOpen(s.id)).map(s=>s.id),
+    activity:current?{id:current.question.id,number:current.index+1,type:challengeType(current.question),prompt:current.question.prompt,
+      choices:current.question.options||current.question.items||current.question.bank,selected:current.selected,submitted:current.submitted,status:main.querySelector("#feedback")?.textContent}:null
   });
-
-  window.advanceTime = milliseconds => {
-    LughatiAdventure.steps(milliseconds);
-    const frames = Math.min(60, Math.ceil(milliseconds / (1000 / 60)));
-    for (let index = 0; index < frames && effects; index++) paintEffects();
+  window.advanceTime=ms=>{
+    if(flight)flight.currentTime+=ms;
+    for(let i=0;i<Math.min(60,ms/16)&&effects;i++)paintEffects();
   };
-
+  document.querySelector(".skip-link").onclick=e=>{e.preventDefault();main.focus()};
+  sky.innerHTML=Array.from("أبجهرلغيتس", (letter,i)=>`<i style="left:${[7,87,13,91,3,83,20,76,5,93][i]}%;top:${[20,13,71,53,49,84,10,7,90,77][i]}%;animation-delay:-${i*1.3}s">${letter}</i>`).join("");
+  try{
+    const [w,name]=JSON.parse(sessionStorage.getItem("heroes-active"));
+    if(Object.hasOwn(worlds,w)&&name){world=w;login(name)}
+  }catch{}
   renderRoute();
 })();
