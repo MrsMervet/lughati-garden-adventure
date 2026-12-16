@@ -73,7 +73,11 @@
     screen={name:"home"};
     main.innerHTML=`<section class="welcome">
       <h1 class="logo">أبطال <span>لُغَتي</span></h1>
-      <p class="ribbon">مُغَامَرَتُكَ تَبْدَأُ مِنْ هُنَا!</p>
+      <div class="byline" aria-label="إعداد المعلّمة ميرفت أمين">
+        <span class="by-orn" aria-hidden="true"></span>
+        <span class="by-text"><small>إِعْدَادُ الْمُعَلِّمَةِ</small><strong>ميرفت أمين</strong></span>
+        <span class="by-orn" aria-hidden="true"></span>
+      </div>
       <div class="portals">${Object.entries(worlds).map(([id,w])=>`
         <a class="portal ${id}" href="#join/${id}">
           <span class="scene"></span><span class="flag">${w.group}</span>
@@ -322,7 +326,9 @@
     else if(action==="logout")location.hash="home";
     else if(action==="help")showModal(`<h2>كيف ألعب؟</h2><ol>
       <li>اختر عالمك وشخصيتك واكتب اسمًا مميّزًا. للمتابعة استخدم نفس القسم والاسم والمتصفّح.</li>
-      <li>اضغط على المرحلة المضيئة. اقرأ النص إذا احتجت إليه، ثم أجب واضغط على زرّ التحقّق.</li>
+      <li>اضغط على المرحلة المضيئة، وافتح القطعة عند الحاجة. يمكنك تكبير الخط وإبقاء النص مفتوحًا أثناء الكتابة.</li>
+      <li>إذا لم تجد الحروف العربية في جهازك، اضغط على زرّ «لوحة الحروف العربية» تحت مربّع الإجابة، واكتب بالحروف والتشكيل.</li>
+      <li>في الإملاء يمكنك سماع الجملة كاملة أو كلمةً كلمةً. اضغط على رقم الكلمة لتسمعها من جديد، ثم اكتب ما سمعت.</li>
       <li>كل إجابة صحيحة جديدة تمنحك عملتين، وكل خمس إجابات صحيحة متتالية تمنحك خمس عملات إضافية. تُحفظ تدريبات التعبير والخط دون تقييم.</li>
       <li>أَكمِل المرحلة وافتح صندوقك. اضغط على العملات لشراء زينة، أو على اسمك لتغيير اللاعب.</li></ol>`);
     else if(action==="import"){
@@ -382,10 +388,11 @@
         <div class="streak" id="streak">${streakMeter()}</div>
         <section class="question-pane kind-${question.kind}" aria-labelledby="question-title">
           <h2 class="question-title" id="question-title" tabindex="-1">${esc(question.prompt)}</h2>
-          ${question.story ? '<button class="button quiet story-button" type="button" data-action="story">📖 أَقْرَأُ النَّصَّ</button>' : ""}
+          ${readingTools(question)}
           ${question.context ? `<p class="question-context">${esc(question.context)}</p>` : ""}
           ${question.image ? `<img class="question-picture" src="${esc(question.image)}" alt="${question.id.endsWith("play") ? "طفلتان تلعبان قرب خيمة في الحديقة" : "أطفال يتعاونون في غرس شتلة"}">` : ""}
           <div class="question-content" id="answer-area">${previouslyDone ? "" : answerMarkup()}</div>
+          <div class="kbd-zone" id="kbd-zone"></div>
           <div class="feedback${previouslyDone ? " info" : ""}" id="feedback" role="status" aria-live="polite">${previouslyDone ? "سبق أن أتممت هذه المهمّة." : ""}</div>
           <div class="question-footer">
             ${previouslyDone ? '<button class="button check-button" type="button" data-action="next">التَّالِي <span class="arrow" aria-hidden="true">←</span></button><button type="button" class="button ghost" data-action="practice">أُحَاوِلُ مِنْ جَدِيدٍ</button>' : `<button class="button check-button" type="button" data-action="check">${question.kind === "open" || question.kind === "handwriting" ? "أَحْفَظُ إِجَابَتِي" : "أَتَحَقَّقُ"} <span aria-hidden="true">✓</span></button>`}
@@ -418,7 +425,7 @@
     switch (question.kind) {
       case "write": return '<label><span class="question-instruction">أكتب إجابتي.</span><textarea id="answer-text" class="answer-input" rows="2" maxlength="320" autocomplete="off" spellcheck="false"></textarea></label>';
       case "open": return '<label><span class="question-instruction">أكتب جملتي.</span><textarea id="answer-text" class="answer-input" rows="3" maxlength="400" autocomplete="off" spellcheck="false"></textarea></label>';
-      case "dictation": return '<button type="button" class="button quiet dictation-action" data-action="audio">▶ اِسْتَمِعْ لِلْإِمْلَاءِ</button><label><span class="question-instruction">أكتب ما سمعته.</span><textarea id="answer-text" class="answer-input" rows="2" maxlength="320" autocomplete="off" spellcheck="false"></textarea></label>';
+      case "dictation": return dictationMarkup(question);
       case "pick": return `<div class="choice-list ${challengeType(question)}">${question.options.map((option, index) => `<button class="choice" type="button" data-option="${index}" aria-pressed="${current.selected === index}"><span aria-hidden="true">${letters[index]}</span>${esc(option)}</button>`).join("")}</div>`;
       case "gaps": return gapMarkup(question);
       case "order": return orderMarkup();
@@ -511,6 +518,7 @@
   }
 
   function mountAnswer() {
+    syncKeyboard();
     const canvas = main.querySelector(".draw-area");
     if (!canvas) return;
     const { width, height } = canvas.getBoundingClientRect();
@@ -596,6 +604,7 @@
 
   function commitAnswer() {
     if (current.submitted) return;
+    stopDictation();
     const result = evaluate();
     const { question, stageId } = current;
     if (result === "empty") {
@@ -653,9 +662,10 @@
     }
     if (earned) celebrate(stageComplete(stageId) ? 45 : 16);
     playSound(true);
-    main.querySelectorAll("#answer-area button:not(.dictation-action), #answer-area input, #answer-area textarea").forEach(control => {
+    main.querySelectorAll("#answer-area button:not(.studio-player button), #answer-area input, #answer-area textarea").forEach(control => {
       control.disabled = true;
     });
+    closeKeyboard(true);
     main.querySelector("#streak").innerHTML=streakMeter();
     const check = main.querySelector(".check-button");
     check.dataset.action = "next";
@@ -697,39 +707,189 @@
   }
 
   function showModal(content) {
+    stopDictation();
     modalContent.innerHTML = content;
     modalContent.querySelector("h2").id = "modal-title";
     dialog.showModal();
   }
 
-  function stopDictation() {
-    if (dictationPlayer) {
-      dictationPlayer.pause();
-      dictationPlayer = null;
-    }
+  function readingTools(q) {
+    const story=stories[q.story];
+    if(!story && !q.guide)return "";
+    const name=story?"أَقْرَأُ الْقِطْعَةَ":"أَسْتَعِينُ بِتَلْمِيحٍ";
+    const note=q.supplement && window.LUGHATI.supplements[q.supplement];
+    return `<div class="reading-tools">
+      <button type="button" class="story-button" data-action="story" aria-expanded="false" aria-controls="reading-panel">
+        <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5Q17 3 12 6v14"/></svg>
+        <span>${name}</span><b aria-hidden="true">⌄</b>
+      </button>
+      ${note?'<span class="with-note">مع فقرة مُكمِّلة</span>':""}
+    </div>
+    <section class="reading-panel" id="reading-panel" aria-labelledby="reader-title" hidden>
+      <div class="reader-bar"><h3 id="reader-title">${esc(story?.title||"أُفَكِّرُ ثُمَّ أَكْتُبُ")}</h3>
+        <button data-action="enlarge" type="button" aria-label="تكبير خط القراءة" aria-pressed="false">ع+</button>
+        <button data-action="story" class="close-reader" type="button" aria-label="إخفاء القطعة">×</button>
+      </div>
+      <div class="reading-page" tabindex="0" role="region" aria-label="نص القراءة">
+        ${note?`<aside><strong>${q.supplement==="dates"?"تَلْمِيحٌ مِنَ الْقِصَّةِ":"فِقْرَةٌ مُكَمِّلَةٌ مِنْ وَرَقَةِ الْمُرَاجَعَةِ"}</strong><p>${esc(note)}</p></aside>`:""}
+        ${note?'<h4>نَصُّ الْقِرَاءَةِ</h4>':""}
+        ${(story?.paragraphs||[q.guide]).map(p=>`<p>${esc(p)}</p>`).join("")}
+      </div>
+    </section>`;
   }
 
-  async function playDictation(button) {
-    if (dictationPlayer && !dictationPlayer.paused) {
-      stopDictation();
-      button.textContent = "▶ اِسْتَمِعْ لِلْإِمْلَاءِ";
+  function toggleReading(){
+    const panel=main.querySelector("#reading-panel"),toggle=main.querySelector(".story-button");
+    if(!panel)return;
+    const open=panel.hidden;
+    panel.hidden=!open;
+    toggle.setAttribute("aria-expanded",String(open));
+    toggle.querySelector("span").textContent=open?(current.question.story?"أُخْفِي الْقِطْعَةَ":"أُخْفِي التَّلْمِيحَ"):(current.question.story?"أَقْرَأُ الْقِطْعَةَ":"أَسْتَعِينُ بِتَلْمِيحٍ");
+    if(open)panel.scrollIntoView({block:"nearest"});
+    else toggle.focus({preventScroll:true});
+  }
+
+  function dictationMarkup(q){
+    return `<div class="studio-player">
+      <div class="studio-line">
+        <button type="button" class="dictation-action" data-action="audio">▶ أَسْتَمِعُ إِلَى الْجُمْلَةِ</button>
+        <button type="button" data-action="slower" aria-pressed="false">بِبُطْءٍ</button>
+      </div>
+      <div class="word-line">
+        <button type="button" data-action="sequence">▶ كَلِمَةً كَلِمَةً</button>
+        <div class="word-keys">${q.clips.map((_,i)=>`<button type="button" data-action="word" data-word="${i}" aria-label="سماع الكلمة رقم ${ar.format(i+1)}">${ar.format(i+1)}</button>`).join("")}</div>
+      </div>
+      <p class="listen-note" role="status">أَضْغَطُ عَلَى رَقْمِ الْكَلِمَةِ لِأَسْمَعَهَا مَرَّةً أُخْرَى.</p>
+    </div>
+    <label><span class="question-instruction">أَكْتُبُ مَا سَمِعْتُ.</span><textarea id="answer-text" class="answer-input" rows="2" maxlength="320" autocomplete="off" spellcheck="false"></textarea></label>`;
+  }
+
+  /* On-screen Arabic keyboard, for devices without an Arabic layout */
+  const KEY_ROWS=[
+    ["ض","ص","ث","ق","ف","غ","ع","ه","خ","ح","ج"],
+    ["ش","س","ي","ب","ل","ا","ت","ن","م","ك","ط"],
+    ["ذ","ء","ؤ","ر","ى","ة","و","ز","ظ","د"],
+    ["أ","إ","آ","ئ","ـ","،","؛","؟","!",":","."]
+  ];
+  const MARKS=[["\u064E","فَتْحَة"],["\u064F","ضَمَّة"],["\u0650","كَسْرَة"],["\u0652","سُكُون"],["\u0651","شَدَّة"],["\u064B","تَنْوِينُ فَتْحٍ"],["\u064C","تَنْوِينُ ضَمٍّ"],["\u064D","تَنْوِينُ كَسْرٍ"]];
+  let kbdOpen=false,kbdMarks=false,kbdField=null;
+  const typable=()=>[...main.querySelectorAll("#answer-area textarea:not([disabled]), #answer-area input[type=text]:not([readonly]):not([disabled])")];
+
+  function syncKeyboard(){
+    const zone=main.querySelector("#kbd-zone");
+    if(!zone)return;
+    const fields=typable();
+    if(!fields.length||current?.submitted){zone.innerHTML="";kbdField=null;return}
+    if(!fields.includes(kbdField))kbdField=fields[0];
+    renderKeyboard();
+  }
+
+  function renderKeyboard(){
+    const zone=main.querySelector("#kbd-zone");
+    if(!zone)return;
+    typable().forEach(f=>{if(kbdOpen)f.setAttribute("inputmode","none");else f.removeAttribute("inputmode")});
+    zone.innerHTML=`<button type="button" class="kbd-toggle" data-action="kbd" aria-expanded="${kbdOpen}" aria-controls="kbd-panel">
+        <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h1M10 9h1M14 9h1M18 9h0M6 12h1M10 12h1M14 12h1M18 12h0M8 15h8" stroke-linecap="round"/></svg>
+        <span>${kbdOpen?"أُخْفِي لَوْحَةَ الْحُرُوفِ":"لَوْحَةُ الْحُرُوفِ الْعَرَبِيَّةِ"}</span>
+      </button>
+      ${kbdOpen?`<div class="kbd-panel" id="kbd-panel" role="group" aria-label="لوحة الحروف العربية" dir="rtl">
+        ${KEY_ROWS.map(row=>`<div class="kbd-row">${row.map(k=>`<button type="button" class="key" data-action="key" data-key="${esc(k)}">${esc(k)}</button>`).join("")}</div>`).join("")}
+        ${kbdMarks?`<div class="kbd-row marks">${MARKS.map(([m,n])=>`<button type="button" class="key mark" data-action="key" data-key="${m}" aria-label="${n}" title="${n}">ـ${m}</button>`).join("")}</div>`:""}
+        <div class="kbd-row tools">
+          <button type="button" class="key wide back" data-action="key" data-key="back" aria-label="حذف حرف">⌫ حَذْفٌ</button>
+          <button type="button" class="key space" data-action="key" data-key=" " aria-label="مسافة">مَسَافَةٌ</button>
+          <button type="button" class="key wide" data-action="kbd-marks" aria-pressed="${kbdMarks}">تَشْكِيلٌ</button>
+        </div>
+      </div>`:""}`;
+  }
+
+  function toggleKeyboard(){
+    kbdOpen=!kbdOpen;
+    renderKeyboard();
+    if(kbdOpen){main.querySelector("#kbd-panel")?.scrollIntoView({block:"nearest",behavior:"smooth"});kbdField?.focus({preventScroll:true})}
+  }
+
+  function closeKeyboard(clear){
+    typable().forEach(f=>f.removeAttribute("inputmode"));
+    const zone=main?.querySelector("#kbd-zone");
+    if(clear&&zone)zone.innerHTML="";
+    kbdField=null;
+  }
+
+  function typeKey(key){
+    const field=kbdField&&main.contains(kbdField)&&!kbdField.disabled?kbdField:typable()[0];
+    if(!field)return;
+    const start=field.selectionStart??field.value.length,end=field.selectionEnd??field.value.length;
+    let value=field.value,caret=start;
+    if(key==="back"){
+      if(start!==end)value=value.slice(0,start)+value.slice(end);
+      else if(start>0){value=value.slice(0,start-1)+value.slice(start);caret=start-1}
+    }else{
+      const max=Number(field.maxLength)>0?field.maxLength:400;
+      if(value.length-(end-start)+key.length>max)return;
+      value=value.slice(0,start)+key+value.slice(end);caret=start+key.length;
+    }
+    field.value=value;
+    field.focus({preventScroll:true});
+    field.setSelectionRange(caret,caret);
+    field.dispatchEvent(new Event("input",{bubbles:true}));
+    kbdField=field;
+  }
+
+  function stopDictation() {
+    const run=dictationPlayer;
+    if(!run)return;
+    dictationPlayer=null;
+    clearTimeout(run.timer);
+    run.audio.onended=run.audio.onerror=null;
+    run.audio.pause();
+    run.control.textContent=run.label;
+    run.control.removeAttribute("aria-pressed");
+    run.box.querySelectorAll(".playing").forEach(el=>el.classList.remove("playing"));
+    run.box.querySelector(".listen-note").textContent=run.hint;
+  }
+
+  async function playDictation(control) {
+    const q=current.question,box=control.closest(".studio-player");
+    if(!box||q.kind!=="dictation")return;
+    const action=control.dataset.action;
+    if(action==="slower"){
+      current.slow=!current.slow;
+      control.setAttribute("aria-pressed",String(current.slow));
+      if(dictationPlayer)dictationPlayer.audio.playbackRate=current.slow ? 0.78 : 1;
       return;
     }
-    const player = new Audio(current.question.audio);
-    dictationPlayer = player;
-    button.textContent = "■ أَوْقِفِ الصَّوْتَ";
-    player.addEventListener("ended", () => {
-      button.textContent = "▶ أَعِدِ الاسْتِمَاعَ";
-      if (dictationPlayer === player) dictationPlayer = null;
-    }, { once: true });
-    try {
-      await player.play();
-    } catch {
-      if (dictationPlayer !== player) return;
-      dictationPlayer = null;
-      button.textContent = "▶ حَاوِلِ الاسْتِمَاعَ";
-      feedback("لم يعمل الصوت. جرّب الاستماع مرّةً أخرى.", "info");
+    const again=dictationPlayer?.control===control;
+    stopDictation();
+    if(again)return;
+    const audio=new Audio(),note=box.querySelector(".listen-note");
+    const run={audio,control,box,label:control.textContent,hint:note.textContent};
+    dictationPlayer=run;
+    if(action!=="word")control.textContent="■ إِيقَافٌ";
+    control.setAttribute("aria-pressed","true");
+    const fail=()=>{
+      if(dictationPlayer!==run)return;
+      stopDictation();
+      note.textContent="تعذّر تشغيل الصوت. أُحاول مرّةً أخرى.";
+    };
+    let index=Number(control.dataset.word||0);
+    function start(){
+      if(dictationPlayer!==run)return;
+      const sentence=action==="audio";
+      box.querySelectorAll(".playing").forEach(el=>el.classList.remove("playing"));
+      if(!sentence)box.querySelector(`[data-word="${index}"]`).classList.add("playing");
+      note.textContent=sentence?"أُصْغِي إِلَى الْجُمْلَةِ…":`الْكَلِمَةُ ${ar.format(index+1)} مِنْ ${ar.format(q.clips.length)}`;
+      audio.src=sentence?q.audio:q.clips[index];
+      audio.playbackRate=current.slow ? 0.78 : 1;
+      audio.play().catch(fail);
     }
+    audio.onerror=fail;
+    audio.onended=()=>{
+      if(dictationPlayer!==run)return;
+      if(action==="sequence"&&++index<q.clips.length)run.timer=setTimeout(start,current.slow?900:500);
+      else stopDictation();
+    };
+    start();
   }
 
   function playSound(success, variant = "answer") {
@@ -828,15 +988,17 @@
       moveQuestion(Number(button.dataset.step));
       return;
     }
-    if (action === "story") {
-      const story = stories[question.story];
-      showModal(`<h2>${esc(story.title)}</h2>${story.paragraphs.map(paragraph => `<p>${esc(paragraph)}</p>`).join("")}`);
+    if (action==="story"){toggleReading();return}
+    if (action==="kbd"){toggleKeyboard();return}
+    if (action==="kbd-marks"){kbdMarks=!kbdMarks;renderKeyboard();return}
+    if (action==="key"){typeKey(button.dataset.key);return}
+    if (action==="enlarge"){
+      const large=main.querySelector(".reading-page").classList.toggle("large");
+      button.setAttribute("aria-pressed",String(large));
+      button.textContent=large?"ع−":"ع+";
       return;
     }
-    if (action === "audio") {
-      void playDictation(button);
-      return;
-    }
+    if(["audio","sequence","word","slower"].includes(action)){void playDictation(button);return}
     if (action === "practice") moveQuestion(current.index, true);
     else if (action === "prev") moveQuestion(current.index - 1);
     else if (action === "next") nextQuestion();
@@ -959,7 +1121,12 @@
     feedback("", "");
   });
 
+  main.addEventListener("mousedown", event => {
+    if (event.target.closest(".kbd-panel .key")) event.preventDefault();
+  });
+
   main.addEventListener("focusin", event => {
+    if (event.target.matches?.("#answer-area textarea, #answer-area input[type=text]:not([readonly])")) kbdField = event.target;
     if (!current?.question.bank || !event.target.matches("[data-gap]")) return;
     current.activeGap = Number(event.target.dataset.gap);
     main.querySelectorAll("[data-gap]").forEach(input => input.classList.toggle("active-gap", input === event.target));
@@ -981,6 +1148,7 @@
   }
 
   window.addEventListener("keydown", event => {
+    if(event.key==="Escape" && !dialog.open && main.querySelector("#reading-panel:not([hidden])"))toggleReading();
     if (event.key.toLowerCase() === "f" && !event.repeat && !dialog.open && !event.target.closest?.("input,textarea,select")) toggleFullscreen();
   });
   window.addEventListener("hashchange", () => renderRoute(true));
